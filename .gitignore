@@ -1,0 +1,4 @@
+recovery-bundle/secrets/
+*.log
+*.db
+__pycache__/

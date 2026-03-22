@@ -1,0 +1,14 @@
+#!/bin/sh
+sudo docker rm -f dev-ubuntu 2>/dev/null || true
+sudo docker run -d \
+  --name dev-ubuntu \
+  -p 2222:22 \
+  -v /volume1/docker/devcontainer/home:/home/dev \
+  -v "/volume1/HomeAssistant/SSOT/Home Assistant SSOT":/ssot \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_ed25519_key.pub:/etc/ssh/ssh_host_ed25519_key.pub \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_rsa_key:/etc/ssh/ssh_host_rsa_key \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_rsa_key.pub:/etc/ssh/ssh_host_rsa_key.pub \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_ecdsa_key:/etc/ssh/ssh_host_ecdsa_key \
+  -v /volume1/docker/devcontainer/ssh/ssh_host_ecdsa_key.pub:/etc/ssh/ssh_host_ecdsa_key.pub \
+  dev-ubuntu:custom

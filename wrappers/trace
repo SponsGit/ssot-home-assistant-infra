@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT="/ssot/ssot_trace_entity.sh"
+if [[ ! -x "$SCRIPT" ]]; then
+  echo "Error: $SCRIPT not found or not executable" >&2
+  exit 1
+fi
+exec "$SCRIPT" "$@"

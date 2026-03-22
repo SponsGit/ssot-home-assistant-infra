@@ -1,0 +1,9 @@
+Host nas
+  HostName 192.168.10.10
+  User Koen
+
+Host devcontainer
+  HostName 192.168.10.10
+  Port 2222
+  User dev
+  IdentityFile ~/.ssh/id_ed25519
