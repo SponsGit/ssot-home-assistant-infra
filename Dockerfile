@@ -21,12 +21,37 @@ RUN apt-get update \
        gh \
        nodejs \
        npm \
+       python3-pip \
+       python3-venv \
+       python3-yaml \
+       postgresql-client \
+       mosquitto-clients \
+       shellcheck \
+       yamllint \
+       ripgrep \
+       fd-find \
+       bat \
+       tree \
+       htop \
+       ncdu \
+       wget \
        bubblewrap \
        less \
        nano \
        jq \
        rsync \
     && gh --version \
+    && for command in \
+         python3 pip pip3 \
+         psql pg_dump pg_restore pg_isready \
+         mosquitto_pub mosquitto_sub mosquitto_rr \
+         shellcheck yamllint rg fdfind batcat tree htop ncdu wget; \
+       do \
+         command -v "$command" >/dev/null; \
+       done \
+    && python3 -c 'import yaml' \
+    && python3 -m venv /tmp/ssot-image-venv-check \
+    && rm -rf /tmp/ssot-image-venv-check \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /run/sshd /home/dev /ssot
