@@ -59,7 +59,7 @@ COPY wrappers/trace /usr/local/bin/trace
 COPY wrappers/deploy-ha /usr/local/bin/deploy-ha
 COPY wrappers/preflight /usr/local/bin/preflight
 
-RUN chmod +x \
+RUN chmod 0755 \
   /usr/local/bin/doctor \
   /usr/local/bin/refresh \
   /usr/local/bin/lint \
