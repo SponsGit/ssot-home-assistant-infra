@@ -20,3 +20,6 @@ Deze setup is:
 - SSOT scripts: /ssot
 - Devcontainer build: Dockerfile
 
+## Operationeel runbook
+
+- [Devcontainer-image lifecycle, cutover en rollback](DEVCONTAINER_LIFECYCLE.md)
