@@ -65,6 +65,128 @@ kan een verborgen bind of onjuiste context betekenen. Positieve ACL-toegang
 en een schrijfbare bovenmap zijn blokkades. Bij onbekende opslagcontext of
 onbekende alias blijft de overgang geblokkeerd.
 
+## Beoordeling van de hostmeting eind december 2026
+
+De eigenaar bevestigde drie draaiende consumenten met dezelfde schrijfbare
+productiebron. Er waren geen geneste uitzonderingen. De vijf stilgelegde
+ontwikkelcontexten bleven gestopt. Twee daarvan hebben nog een schrijfbare
+definitie voor diezelfde bron bij eventuele latere start. De overige drie
+hebben geen directe overeenkomst in die vergelijking. Bewaar alle vijf.
+Een onbeschikbare bovenlaag biedt geen bewijs over bestanden uit een oude
+tijdelijke naamruimte. Bewaar in het bijzonder de registratie met losgekoppelde
+HEAD waarvoor een onafhankelijke gepubliceerde opvolger is aangetoond.
+
+### Wat de toestemming werkelijk begrenst
+
+- De editoridentiteit is eigenaar van de productiecheckout en de Git-metadata.
+  De eigenaarstoets en alleen-lezen effectieve toegangscontrole tonen
+  schrijfrecht op projectroot, Git-administratie, trackingrefs, scripts en
+  Python-bron, ook zonder actieve capabilities in de ontwikkelshell.
+- Bij alle drie de consumenten draait PID 1 met effectieve rootidentiteit
+  en onder meer DAC_OVERRIDE, FOWNER, CHOWN, SETUID en SETGID. De processen
+  missen SYS_ADMIN in de onderzochte set. Een niet-geprivilegieerde container
+  kan dus nog steeds veel klassieke bestandsrechten op een schrijfbare bind
+  omzeilen, afhankelijk van de effectieve gebruikersnaamruimte.
+- De hoofdmap en de twee onderzochte datamappen bleken breed schrijfbaar.
+  De Git-map en haar refs zijn schrijfbaar voor de eigenaar en groep.
+  Nul zichtbare uitgebreide attributen levert geen volledige DSM-ACL-toets.
+  Een ontbrekende standaard Docker-socket sluit andere beheerroutes evenmin uit.
+  PID 1 is geen bewijs voor iedere worker of ieder afzonderlijk DSM-proces.
+
+### Toetsbare aanmaakdefinitie
+
+**Vóór** een goedgekeurde overgang stelt de eigenaar een privédefinitie per
+rol ter review beschikbaar. Geef de bindbron uitsluitend op de host op.
+Gebruik een vaste absolute bron onder beheer van de releasebeheerder.
+De voorgestelde basis voor elk van de drie consumenten is:
+
+```yaml
+volumes:
+  - type: bind
+    source: ${RELEASE_ROOT:?approved release root}
+    target: /ssot
+    read_only: true
+    bind:
+      create_host_path: false
+      propagation: rprivate
+```
+
+Voeg uitsluitend voor de uitvoerder na padcontrole de volgende lijstregel
+toe onder dezelfde volumes-sleutel. Beperk tot kleinere toegelaten mappen
+als de runtimeboom ook uitvoerbare code of beheerdersinstellingen bevat.
+
+```yaml
+  - type: bind
+    source: ${RELEASE_ROOT:?approved release root}/runtime-data
+    target: /ssot/runtime-data
+    read_only: false
+    bind:
+      create_host_path: false
+      propagation: rprivate
+```
+
+Gebruik voor de voertuigverwerker in plaats daarvan uitsluitend het
+bevestigde cachepad. De standaardbron is de bestaande projectmap
+tools/energy-market-ingest/runtime-data onder dezelfde hostbron. De doelmap
+is /ssot/tools/energy-market-ingest/runtime-data. De administratie begint
+met nul extra schrijfbare paden en houdt een stopvoorwaarde bij een onbewezen
+lokale schrijver. De gebruikte Compose-versie moet de opties ondersteunen.
+Beoordeel ook of de ontwikkelsessie via de uitvoerder toegang krijgt tot de
+state en de gebruikers van de scheduler. Scherm die route af met afzonderlijke
+taakidentiteiten en bewezen ACL's of kies een apart ontwikkelsysteem zonder
+productiebind. Een aanvullende mount boven op het bestaande brede bindpad
+mag geen oude alias laten voortbestaan.
+
+### Verificatie zonder schrijfproef in productie
+
+Na de geïsoleerde proef en een afzonderlijk goedgekeurde eigenaarsactie
+kan onderstaande hostcontrole de drie hoofdbinds en de toegestane geneste
+paden vergelijken. Dit voorbeeld vereist de reeds bevestigde standaardpaden.
+Het stopt bij extra of ontbrekende koppelingen. Gebruik het alleen waar de
+werkelijke manifesten aan dit profiel beantwoorden. Een succesvolle uitslag
+betreft uitsluitend deze mountgrens. Controleer daarnaast echte workerrechten,
+host-ACL, aliases, indirecte toegang, Git-guard, status en servicedata.
+
+```bash
+set -euo pipefail
+: "${EXECUTOR:?}" "${ADMIN:?}" "${NORMALIZER:?}"
+python3 -IBS - "$EXECUTOR" "$ADMIN" "$NORMALIZER" <<'PY'
+import json, os, signal, subprocess, sys
+signal.alarm(12)
+def check(test):
+    if not test:
+        raise SystemExit('HOLD')
+def inspect(service, template):
+    return subprocess.check_output(
+        ['docker','inspect','--type=container','-f',template,service],
+        timeout=2, stderr=subprocess.DEVNULL, text=True).strip()
+check(len(set(sys.argv[1:])) == 3)
+source = None
+for role,service in enumerate(sys.argv[1:], 1):
+    mounts = json.loads(inspect(service, '{{json .Mounts}}'))
+    roots = [m for m in mounts if m['Destination'] == '/ssot']
+    check(len(roots) == 1 and roots[0]['Type'] == 'bind' and roots[0]['RW'] is False)
+    root = os.path.realpath(roots[0]['Source'])
+    check(os.path.isdir(root) and root != '/' and (source is None or os.path.samefile(root,source)))
+    source = root
+    expected = {1:['runtime-data'],2:[],3:['tools/energy-market-ingest/runtime-data']}[role]
+    nested = [m for m in mounts if m['Destination'].startswith('/ssot/')]
+    check(len(nested) == len(expected))
+    for m in nested:
+        check(m['Type']=='bind' and m['RW'] is True)
+        check(m['Destination'] == '/ssot/'+expected[0])
+        intended = os.path.join(root,expected[0])
+        check(os.path.realpath(intended) == intended and os.path.samefile(m['Source'],intended))
+    for m in mounts:
+        check(not m['Destination'].endswith('docker.sock'))
+        if not m['RW'] or m in nested:
+            continue
+        other = os.path.realpath(m['Source'])
+        check(os.path.commonpath([root,other]) not in (root,other))
+    print(role,'bind contract verified')
+PY
+```
+
 ## Ontwerp van de vervangende definitie
 
 1. Bouw in een ander beheerpad een voorstel uit de **werkelijke** door de
