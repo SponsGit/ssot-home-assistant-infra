@@ -1,0 +1,27 @@
+name: Release boundary fixtures
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "isolation/**/*.py"
+      - "isolation/*.sh"
+      - ".github/workflows/release-boundary.yml"
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: isolation
+      - name: Synthetic service engine and cold recovery
+        working-directory: isolation
+        run: |
+          set -euo pipefail
+          python3 -BS -m unittest -q test_isolation test_recovery
+          sudo env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            /usr/bin/unshare --mount --propagation private /bin/bash ./hosted_rehearsal.sh
