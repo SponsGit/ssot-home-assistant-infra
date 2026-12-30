@@ -12,7 +12,7 @@ export ISOLATED_FIXTURE="$trial"
 cd "$trial"
 for dir in cold archive recovery; do
   mkdir "$dir"
-  mount -t tmpfs -o size=8m,nodev,nosuid,noexec,mode=0700 tmpfs "$dir"
+  mount -t tmpfs -o size=32m,nodev,nosuid,noexec,mode=0700 tmpfs "$dir"
 done
 mkdir -p cold/.git/logs/refs cold/scripts cold/logs
 printf 'one\ntwo\n' > cold/.git/logs/refs/stash

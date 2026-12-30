@@ -156,5 +156,55 @@ class ReleaseFixture(unittest.TestCase):
                 release.verify(root,sha,lambda *_: self.fail('consulted aliased Git storage'))
 
 
+class ColdRoundTrip(unittest.TestCase):
+    def test_receipts_and_recovered_bytes_with_simulated_devices(self):
+        # The unit test models three devices and the cold read-only flag.
+        # GNU tar, SHA-256, corruption checks, creation and restore all run for real.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root=Path(tmp)
+            cold=root/'source'
+            out=root/'copy'
+            trial=root/'test'
+            for folder in (cold,out,trial):
+                folder.mkdir(mode=0o700)
+            for i in range(20):
+                for leaf in ('HEAD','index','gitdir','commondir','logs/HEAD'):
+                    p=cold/'.git/worktrees'/str(i)/leaf
+                    p.parent.mkdir(parents=True,exist_ok=True)
+                    p.write_bytes(b'fixture')
+            stash=cold/'.git/logs/refs/stash'
+            stash.parent.mkdir(parents=True)
+            stash.write_text('fixture\nfixture\n')
+            (cold/'scripts').mkdir()
+            (cold/'scripts/task').write_text('fixture\n')
+
+            original=Path.stat
+            def synthetic_stat(path,*args,**kw):
+                result=original(path,*args,**kw)
+                if path in (trial,out):
+                    info=list(result)
+                    info[2]=result.st_dev+(1 if path==trial else 2)
+                    return os.stat_result(info)
+                return result
+
+            def volume(path):
+                return SimpleNamespace(f_flag=os.ST_RDONLY if path==cold else 0,
+                                       f_bavail=50000,f_frsize=4096)
+            mode=os.umask(0o077)
+            self.addCleanup(os.umask,mode)
+            with patch.object(Path,'stat',synthetic_stat),patch.object(os,'statvfs',volume):
+                size=vault.inventory(cold)
+                plan=dict(destination=str(out),restore=str(trial),margin=1024,coverage=vault.REQUIRED,
+                          free_quota={str(out):32000000,str(trial):32000000},
+                          units=dict(sample=dict(sealed=str(cold),expected=size,covers=sorted(vault.SCOPE))))
+                witness=vault.backup(plan,'a'*64)
+                assert vault.restore(plan,'a'*64,witness)
+                assert vault.inventory(trial/'sample')==size
+                self.assertEqual((trial/'sample/scripts/task').read_text(),'fixture\n')
+                with self.assertRaises(b.Hold):
+                    vault.restore(plan,'a'*64,witness)
+
+
 if __name__=='__main__':
     unittest.main()

@@ -14,7 +14,7 @@ if __name__ == '__main__':
     trial=root/'recovery'
     size=vault.inventory(cold)
     plan=dict(destination=str(out),restore=str(trial),margin=1024,coverage=vault.REQUIRED,
-              free_quota={str(out):8000000,str(trial):8000000},
+              free_quota={str(out):32000000,str(trial):32000000},
               units=dict(sample=dict(sealed=str(cold),expected=size,covers=sorted(vault.SCOPE))))
     witness=vault.backup(plan,'a'*64)
     assert vault.restore(plan,'a'*64,witness)
