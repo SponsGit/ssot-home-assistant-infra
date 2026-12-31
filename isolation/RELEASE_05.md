@@ -6,16 +6,17 @@ en [werkpunt #226](https://github.com/SponsGit/ssot-home-assistant/issues/226). 
 zijn bestemd voor een afzonderlijk goedgekeurd venster. Een technisch geslaagde
 proef verleent geen toestemming voor een volgende fase.
 
-## Onderhoudsversie 05.2
+## Onderhoudsversie 05.3
 
-DSM05-M1 bevestigde de baseline, Python 3.8 en een vrije doelmap. Alle drie
-de rollen stopten op `identity framing`. Dat betekent dat de controle de
-velden van het eerste Docker-antwoord niet betrouwbaar kon scheiden.
-Offline reproduceerden we dit met letterlijk overgenomen scheidingstekens
-in het Docker-sjabloon. DSM05-M2 gebruikt een vast afdrukbaar scheidingsteken
-en controleert zowel het aantal velden als de eindmarkering. Bij een
-onvolledig of dubbelzinnig antwoord stopt de controle. De servicecontracten
-op de NAS wachten op de uitkomst van onderstaande probe.
+M2 las alle drie de Docker-profielen. De executor stopte bij een padcontrole
+voordat de referentiemap beschikbaar was. Daardoor kon M2 voor de twee
+andere diensten ook bij gelijke bronnen een afwijking melden.
+
+M3 vergelijkt eerst de fysieke checkout per dienst. Bij een ontbrekende
+referentie meldt de probe dat de vergelijking geblokkeerd is. Een afwijkend
+pad, een symbolische link of een verkeerd bestandstype geeft een HOLD met
+een vaste categorie. Deel alleen de samenvatting. Laat alle koppelingen
+en bestanden bij een HOLD staan voor beoordeling.
 
 ## Nu • één begrensde alleen-lezen controle
 
@@ -27,7 +28,7 @@ Hun latere archivering heeft een eigen opdracht. Dit pakket inventariseert
 of exporteert die contexten niet.
 
 De aparte overdrachtsclone **ssot-release05-source-b0d63397** en het privébestand
-**dsm05-02-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
+**dsm05-03-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
 De overdrachtsclone heeft eigen refs, objecten, index en werkmap. Open die
 map tijdens deze overdracht niet in een editor. Reguliere ontwikkeling gaat
 verder in de eigen onafhankelijke lane-clones.
@@ -35,8 +36,8 @@ verder in de eigen onafhankelijke lane-clones.
 | Kenmerk | Vastgelegde waarde |
 |---|---|
 | Product, HEAD, lokale origin/main en GitHub-baseline bij voorbereiding | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
-| Privépakket | 199873 bytes |
-| SHA-256 van het daadwerkelijk afgeleverde pakket | `4338275668dc4039284e10e82cf8c0ff222e259a11a6cf76728892dd20a8c552` |
+| Privépakket | 200485 bytes |
+| SHA-256 van het daadwerkelijk afgeleverde pakket | `5446a7599e1ef2647863308f4c6f9f0e4c6d7780025391d1b2e9e370a05bc8ad` |
 | Nieuwe hostbestemming | `/volume1/ssot-release-05` |
 | Interpreter | DSM Python 3.8+ met de standaardbibliotheek |
 | Servicecode | huidige image-ID’s, gepinde Git-baseline, bestaande guard |
@@ -68,14 +69,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=199873:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=200485:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="4338275668dc4039284e10e82cf8c0ff222e259a11a6cf76728892dd20a8c552":
+if hashlib.sha256(data).hexdigest()!="5446a7599e1ef2647863308f4c6f9f0e4c6d7780025391d1b2e9e370a05bc8ad":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-02-b0d63397.py" "$@"
+' "$H/dsm05-03-b0d63397.py" "$@"
 DSM_READ_ONLY
 ~~~
 
@@ -147,14 +148,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=199873:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=200485:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="4338275668dc4039284e10e82cf8c0ff222e259a11a6cf76728892dd20a8c552":
+if hashlib.sha256(data).hexdigest()!="5446a7599e1ef2647863308f4c6f9f0e4c6d7780025391d1b2e9e370a05bc8ad":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-02-b0d63397.py" "$@"
+' "$H/dsm05-03-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~

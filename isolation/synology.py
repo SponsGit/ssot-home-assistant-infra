@@ -189,12 +189,29 @@ def inspect(name):
                 env_names=sorted(set(x[17].rstrip(',').split(','))),security=opts,logger=x[27])
 
 
-def physical(path, directory=True):
+def physical(path, directory=True, label='input'):
     p=Path(path)
-    check(p.is_absolute() and p.resolve(strict=True)==p and
-          (p.is_dir() if directory else p.is_file()), 'unexpected file type or alias')
-    check(all(c not in str(p) for c in (',','\n','\r','\x00')), 'bind spelling')
+    check(p.is_absolute(),label+' relative')
+    check(all(c not in str(p) for c in (',','\n','\r','\x00')),label+' bind spelling')
+    try:
+        mode=p.lstat().st_mode
+        check(not stat.S_ISLNK(mode),label+' symlink')
+        check(p.resolve(strict=True)==p,label+' parent alias')
+    except OSError as err:
+        raise Hold(label+' '+errno.errorcode.get(err.errno,'unavailable')) from None
+    except RuntimeError:
+        raise Hold(label+' alias loop') from None
+    expected=stat.S_ISDIR if directory else stat.S_ISREG
+    check(expected(mode),label+(' expected directory' if directory else ' expected file'))
     return p
+
+
+def shared_checkout(role,row,prior):
+    candidate=physical(row['mounts'][str(CODE)][0],label='checkout')
+    if role!='executor':
+        check(prior is not None,'executor checkout unavailable')
+        check(candidate==prior,'legacy source mismatch')
+    return candidate
 
 
 def mapped(pid):
@@ -236,7 +253,17 @@ def private_mounts(role,row):
               re.fullmatch('/etc/ssh/(sshd_config|authorized_keys|ssh_host_[a-z0-9]+_key(?:[.]pub)?)',target),
               'unapproved alias')
         if target!=str(CODE):
-            physical(src,target==HOME)
+            if target==HOME:
+                label='developer home'
+            elif target.startswith('/run/secrets/'):
+                label='private input'
+            elif target.endswith('sshd_config'):
+                label='SSH config'
+            elif target.endswith('authorized_keys'):
+                label='SSH authorization'
+            else:
+                label='SSH public identity' if target.endswith('.pub') else 'SSH host identity'
+            physical(src,target==HOME,label)
 
 
 def rehearsal():
@@ -273,7 +300,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05-M2 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM05-M3 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -291,10 +318,13 @@ def report():
             print(role,'image_start=default','network='+('bridge' if row['network']=='bridge' else 'custom'),
                   'published',len(row['ports']),'health',row['health'],'prior_restarts',row['restarts'],
                   'environment_names',len(row['env_names']),'image_workdir',bool(row['workdir']))
+            # Establish the common source independently of executor-only inputs.
+            check(str(CODE) in row['mounts'],'missing checkout')
+            prior=shared_checkout(role,row,prior)
+            print(role,'checkout_source=PASS')
             private_mounts(role,row)
             fs=mapped(row['pid'])
             if role=='executor':
-                prior=physical(row['mounts'][str(CODE)][0])
                 probe_executor(row['pid'])
                 source=Path(row['mounts'][HOME][0])/GIT_SOURCE
                 mode=prior.stat().st_mode
@@ -302,8 +332,10 @@ def report():
                       'development alias')
                 print('worker_Uid0',row['user'] in ('','0','0:0','root','root:root'),
                       'developer_can_traverse',bool(mode&0o001))
-                for path in [k for group in b.STATE.values() for k in group]+[TRACKED]:
-                    physical(prior/path)
+                for owner,paths in b.STATE.items():
+                    for number,path in enumerate(paths,1):
+                        physical(prior/path,label=owner+' runtime '+str(number))
+                physical(prior/TRACKED,label='tracked market')
                 acl=next((str(a) for a in map(Path,['/usr/syno/bin/synoacltool','/usr/syno/sbin/synoacltool'])
                           if a.is_file()),None)
                 if acl:
@@ -314,7 +346,7 @@ def report():
                     print('acl_candidate_parent',access(TREE.parent),'acl_config',access(prior/APP),
                           'acl_runtime',access(prior/b.STATE['executor'][0]))
                 for ref in ('.env',APP+'/.env'):
-                    obj=physical(prior/ref,False)
+                    obj=physical(prior/ref,False,'root config' if ref=='.env' else 'app config')
                     print('config_meta',len(Path(ref).parts),format(obj.stat().st_mode & 0o777,'04o'),
                           'readable_by_service',os.access(obj,os.R_OK))
                 check(len(set((Path(v[0]).stat().st_dev,Path(v[0]).stat().st_ino) for v in row['mounts'].values()))==len(row['mounts']), 'duplicate source')
@@ -329,11 +361,10 @@ def report():
                     print('job_state',b.STATE['executor'].index(sub)+1,'legacy_mode',
                           format(stat.S_IMODE(d.stat().st_mode),'04o'))
             if role==b.ROLES[2]:
-                physical(ENVFILE,False)
+                physical(ENVFILE,False,'service config')
             if role=='admin':
                 check(row['health']=='healthy','admin startup health')
             print(role,'input_metadata=PASS','network_assigned',bool(row['network_id']))
-            check(prior and row['mounts'][str(CODE)][0]==str(prior),'legacy source mismatch')
             check(row['state']=='running' and row['policy']==('always' if role=='executor' else 'unless-stopped'),
                   'service lifecycle drift')
             pin(role,row)

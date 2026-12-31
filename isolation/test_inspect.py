@@ -169,3 +169,36 @@ class DsmLiteralFrame(unittest.TestCase):
             with patch.object(m,'engine',side_effect=fake):
                 with self.assertRaisesRegex(m.Hold,'^identity framing'):
                     m.fields('container','demo','identity',['{{.Id}}'])
+
+
+class DsmSources(unittest.TestCase):
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.row={'mounts':{str(m.CODE):(str(self.root),True)}}
+
+    def test_executor_input_failure_does_not_invent_mismatch(self):
+        prior=m.shared_checkout('executor',self.row,None)
+        with self.assertRaisesRegex(m.Hold,'^developer home expected file$'):
+            m.physical(prior,False,'developer home')
+        for role in m.SERVICES:
+            self.assertEqual(m.shared_checkout(role,self.row,prior),prior)
+
+    def test_unknown_and_different_are_distinct(self):
+        with self.assertRaisesRegex(m.Hold,'executor checkout unavailable'):
+            m.shared_checkout('admin',self.row,None)
+        with self.assertRaisesRegex(m.Hold,'legacy source mismatch'):
+            m.shared_checkout('admin',self.row,self.root.parent)
+
+    def test_alias_and_missing_are_redacted(self):
+        alias=self.root/'private-marker'
+        alias.symlink_to(self.root)
+        (self.root/'child').mkdir()
+        for path,reason in [(alias,'symlink'),(alias/'missing','ENOENT'),(alias/'private-marker','symlink')]:
+            with self.assertRaisesRegex(m.Hold,'^checkout '+reason+'$'):
+                m.physical(path,label='checkout')
+        with self.assertRaisesRegex(m.Hold,'^checkout parent alias$'):
+            m.physical(alias/'child',label='checkout')
