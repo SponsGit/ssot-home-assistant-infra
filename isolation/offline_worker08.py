@@ -91,7 +91,16 @@ def build():
     print('OFFLINE_BUILD=PASS ARCHIVES=22 FILES_LINKS=3485 DIRS=410 NETWORK=NONE',flush=True)
 
 
+def close_bootstrap(paths):
+    # The reader must attest the interpreter's original search path.
+    expected=str(Path(__file__).resolve().parent)
+    check(paths[:1]==[expected],'review bootstrap changed')
+    paths.pop(0)
+    check(expected not in paths,'duplicate review bootstrap')
+
+
 def candidate():
+    close_bootstrap(sys.path)
     sandbox()
     index,proof=aggregate()
     check(not os.access(PROJECT,os.W_OK) and not os.access(ENV,os.W_OK)
@@ -193,7 +202,7 @@ if __name__=='__main__':
     except Exception as exc:
         # Never echo application output, tokens, user inputs, paths or failure details.
         where=exc.__traceback__
-        while where.tb_next:
+        while where.tb_next and where.tb_next.tb_frame.f_code.co_filename==__file__:
             where=where.tb_next
         line=where.tb_lineno
         kind='worker' if where.tb_frame.f_code.co_filename==__file__ else 'dependency'
