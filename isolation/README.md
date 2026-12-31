@@ -1,13 +1,10 @@
 # DSM Git isolation • select the actual release
 
-**[RELEASE-07 • DSM07.5 • operator card](RELEASE_07.md) • RELEASE_HOLD**
+**[RELEASE-08 • DSM08.1 • operator card](RELEASE_08.md) • RELEASE_HOLD**
 
-The two owner logins have succeeded independently. The reference workstation
-still needs a confirmed comparison status. Preserve all existing permissions
-and all current Remote SSH routes. A pending package cannot produce an
-authorization target, even one containing only the historical first record.
-The independently predicted Python tree does not authorize an offline build
-or a service start. All older operational instructions are historical.
+The private candidate retains both approved logins and binds their exact order.
+Keep the independent owner gate. Only the isolated rehearsal is in scope.
+Earlier operational instructions are historical.
 
 # Synology release isolation • HOLD • operator copy for a later approved window
 

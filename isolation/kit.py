@@ -13,7 +13,7 @@ import seed
 import synology
 
 SOURCE=Path.home()/synology.GIT_SOURCE
-PACKAGE=Path.home()/('dsm07-05-'+seed.PIN[:8]+'.py')
+PACKAGE=Path.home()/('dsm08-01-'+seed.PIN[:8]+'.py')
 PARTS=('boundary','seed','provenance','runtime07','custody','evidence','synology')
 
 
