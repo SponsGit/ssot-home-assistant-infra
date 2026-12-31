@@ -43,6 +43,22 @@ check = b.check
 Hold = b.Hold
 
 
+def response_error(operation,reply):
+    # Docker can echo a failing template value. Never attach stderr or stdout.
+    data=(reply.stderr or b'')[:8192].lower()
+    code=str(reply.returncode) if isinstance(reply.returncode,int) else 'unknown'
+    classes=(('not_found',('no such container','no such image','no such object')),
+             ('permission',('permission denied','access denied')),
+             ('unsupported_option',('unknown flag','unknown shorthand flag','unknown option')),
+             ('function',('function "split" not defined','function "json" not defined')),
+             ('field',("can't evaluate field",'has no entry for key','nil pointer evaluating')),
+             ('template',('template parsing','template execution','template:', 'error parsing template')),
+             ('client_config',('error loading config file','invalid context')),
+             ('unavailable',('cannot connect','connection refused','is the docker daemon running')))
+    category=next((k for k,words in classes if any(x.encode() in data for x in words)), 'client')
+    raise Hold('engine '+operation+' '+category+' exit='+code)
+
+
 def engine(*args):
     check(ENGINE and all(isinstance(s,str) for s in args),'engine unavailable')
     check(args[0] in ('inspect','image','network','create','start','stop','rename','update','exec','top'),
@@ -53,10 +69,13 @@ def engine(*args):
         # No escalated kill on timeout. Inspect both IDs before any retry.
         args=('stop','--time','-1',args[-1])
     reply=subprocess.run([ENGINE,*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL,timeout=70 if args[0] in ('stop','start') else 12,
+                         stderr=subprocess.PIPE,timeout=70 if args[0] in ('stop','start') else 12,
                          env=dict(PATH='/usr/local/bin:/usr/bin:/bin',HOME='/nonexistent',LC_ALL='C'))
-    check(reply.returncode==0 and len(reply.stdout)<131072,
-          'engine response ('+args[0]+')')
+    if reply.returncode!=0:
+        if args[0] in ('inspect','image'):
+            response_error(args[0],reply)
+        raise Hold('engine rejection')
+    check(len(reply.stdout)<131072, 'response size')
     return reply.stdout.decode().strip()
 
 
@@ -67,25 +86,69 @@ def health_cmd():
     return 'python -c "'+HEALTH+'"'
 
 
+# Each group is one allowlisted projection. The Docker client receives a short
+# format. No host configuration object, logs or complete Env field are dumped.
+def fields(kind,selector,group,formats):
+    check(kind in ('container','image') and (b.valid_name(selector) or b.HEX.fullmatch(selector)
+          or re.fullmatch('sha256:[0-9a-f]{64}',selector)),'unsafe service selector')
+    # json escapes embedded newlines in commands and health tests. The final
+    # marker preserves a last empty scalar even with CLI whitespace trimming.
+    def project(fragments):
+        template='\\n'.join(fragments+['END05'])
+        if kind=='container':
+            return engine('inspect','--type=container','--format',template,selector)
+        return engine('image','inspect','--format',template,selector)
+    try:
+        answer=project(formats)
+    except Hold as exc:
+        # Some DSM clients expose typed Go CPU fields instead of JSON names.
+        alternate=[v.replace('NanoCpus','NanoCPUs') for v in formats]
+        if alternate==formats or not any(tag in str(exc) for tag in (' field ', ' template ')):
+            raise Hold(group+': '+str(exc)) from None
+        try:
+            answer=project(alternate)
+        except Hold as second:
+            raise Hold(group+' cpu_alias: '+str(second)) from None
+    values=answer.splitlines()
+    check(len(values)==len(formats)+1 and values[-1]=='END05',group+' framing')
+    return values[:-1]
+
+
 def inspect(name):
     check(b.valid_name(name) or b.HEX.fullmatch(name),'unsafe service selector')
-    # Request a fixed allowlist. Only environment variable names cross this boundary.
-    fmt=('{{.Id}}|{{.Name}}|{{.Image}}|{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}|'
-         '{{.HostConfig.NetworkMode}}|{{.Config.WorkingDir}}|{{json .Mounts}}|'
-         '{{json .HostConfig.PortBindings}}|{{.Config.User}}|{{json .NetworkSettings.Networks}}|'
-         '{{.State.ExitCode}}:{{.State.OOMKilled}}|{{.State.Pid}}|{{.RestartCount}}|'
-         '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|'
-         '{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|'
-         '{{range .Config.Env}}{{index (split . "=") 0}},{{end}}|'
-         '{{json .Config.Healthcheck}}|{{.HostConfig.AutoRemove}}|{{.HostConfig.Privileged}}|'
-         '{{json .HostConfig.CapAdd}}|{{.HostConfig.PidMode}}|{{.HostConfig.VolumesFrom}}|'
-         '{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.ReadonlyRootfs}}|'
-         '{{.HostConfig.LogConfig.Type}}|{{json .HostConfig.Devices}}|{{json .HostConfig.Dns}}|'
-         '{{json .HostConfig.ExtraHosts}}|{{json .HostConfig.SecurityOpt}}|{{.Config.StopSignal}}')
-    x=engine('inspect','--type=container','-f',fmt,name).split('|')
+    # Keep one immutable ID across reads, and confirm the same PID and lifecycle
+    # at the end. A rename, restart or swapped name invalidates the snapshot.
+    header=['{{.Id}}','{{.Name}}','{{.Image}}','{{.State.Status}}',
+            '{{.HostConfig.RestartPolicy.Name}}','{{.State.Pid}}','{{.RestartCount}}']
+    first=fields('container',name,'identity',header)
+    oid=first[0]
+    check(b.HEX.fullmatch(oid) and (name==oid or first[1]=='/'+name),'service selector drift')
+    network=fields('container',oid,'binds-network',[
+        '{{.HostConfig.NetworkMode}}','{{.Config.WorkingDir}}','{{json .Mounts}}',
+        '{{json .HostConfig.PortBindings}}','{{.Config.User}}','{{json .NetworkSettings.Networks}}'])
+    program=fields('container',oid,'startup',[
+        '{{.State.ExitCode}}:{{.State.OOMKilled}}',
+        '{{with .State.Health}}{{.Status}}{{else}}none{{end}}',
+        '{{json .Config.Entrypoint}}','{{json .Config.Cmd}}',
+        '{{json .Config.Healthcheck}}','{{.Config.StopSignal}}'])
+    keys=fields('container',oid,'environment-names',[
+        '{{range .Config.Env}}{{index (split . "=") 0}},{{end}}'])[0]
+    check(all(re.fullmatch('[A-Za-z_][A-Za-z0-9_]*',k)
+              for k in keys.rstrip(',').split(',') if k),'invalid environment metadata')
+    profile=fields('container',oid,'privileges',[
+        '{{.HostConfig.AutoRemove}}','{{.HostConfig.Privileged}}',
+        '{{json .HostConfig.CapAdd}}','{{.HostConfig.PidMode}}','{{json .HostConfig.VolumesFrom}}'])
+    limits=fields('container',oid,'limits',[
+        '{{.HostConfig.Memory}}','{{.HostConfig.NanoCpus}}',
+        '{{.HostConfig.ReadonlyRootfs}}','{{.HostConfig.LogConfig.Type}}'])
+    devices=fields('container',oid,'devices-dns',[
+        '{{json .HostConfig.Devices}}','{{json .HostConfig.Dns}}',
+        '{{json .HostConfig.ExtraHosts}}','{{json .HostConfig.SecurityOpt}}'])
+    check(first==fields('container',name,'identity-after',header),'container changed during inspection')
+    x=first[:5]+network+[program[0]]+first[5:]+program[1:4]+[keys,program[4]]+profile+limits+devices+[program[5]]
     check(len(x)==33 and b.HEX.fullmatch(x[0]), 'engine schema')
     check(x[19:21]==['false','false'] and json.loads(x[21]) in (None,[]) and x[22]==''
-          and x[23] in ('[]','<no value>') and x[24:27]==['0','0','false']
+          and json.loads(x[23]) in (None,[]) and x[24:27]==['0','0','false']
           and all(json.loads(x[k]) in (None,[]) for k in (28,29,30)), 'unsupported engine option')
     check(x[9] in ('','0','root','0:0','root:root') and x[27] in ('json-file','local','db'),
           'image user or logging')
@@ -103,8 +166,8 @@ def inspect(name):
     nic=net[x[5]]
     check(not nic.get('IPAMConfig') and not nic.get('Links'),'static network')
     # Never persist arbitrary argv, health commands, addresses or environment values.
-    template=engine('image','inspect','-f','{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{json .Config.Healthcheck}}',x[2])
-    defaults=template.split('|')
+    defaults=fields('image',x[2],'image-role',[
+        '{{json .Config.Entrypoint}}','{{json .Config.Cmd}}','{{json .Config.Healthcheck}}'])
     check(len(defaults)==3 and [json.loads(v) or [] for v in defaults[:2]]==[json.loads(v) or [] for v in x[15:17]], 'non-default image startup')
     health=json.loads(x[18])
     if defaults[2]!=x[18] or x[1].lstrip('/').startswith(SERVICES['admin']):
@@ -206,7 +269,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM05-M1 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:

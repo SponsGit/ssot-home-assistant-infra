@@ -6,6 +6,16 @@ en [werkpunt #226](https://github.com/SponsGit/ssot-home-assistant/issues/226). 
 zijn bestemd voor een afzonderlijk goedgekeurd venster. Een technisch geslaagde
 proef verleent geen toestemming voor een volgende fase.
 
+## Onderhoudsversie 05.1
+
+De vorige gastheercontrole raakte geblokkeerd tijdens de eerste service-
+inspectie. De oorspronkelijke statuscode geeft onvoldoende detail om de
+oorzaak te bepalen. De nieuwe controle geeft per rol alleen een code voor
+de betreffende inspectiestap en gebruikt daarbij kleinere opvragen. De
+verdere privacyeisen blijven gelden. Een HOLD betekent stop en terugkoppeling.
+Gebruik de eerder bewezen hostgegevens. De eerste volgende controle is de
+alleen-lezen stap. Doorgaan met de uitvoering vereist een aparte beslissing.
+
 ## Nu • één begrensde alleen-lezen controle
 
 De eigenaarsproef op DSM met de drie bestaande images en de onafhankelijke
@@ -16,7 +26,7 @@ Hun latere archivering heeft een eigen opdracht. Dit pakket inventariseert
 of exporteert die contexten niet.
 
 De aparte overdrachtsclone **ssot-release05-source-b0d63397** en het privébestand
-**dsm05-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
+**dsm05-01-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
 De overdrachtsclone heeft eigen refs, objecten, index en werkmap. Open die
 map tijdens deze overdracht niet in een editor. Reguliere ontwikkeling gaat
 verder in de eigen onafhankelijke lane-clones.
@@ -24,8 +34,8 @@ verder in de eigen onafhankelijke lane-clones.
 | Kenmerk | Vastgelegde waarde |
 |---|---|
 | Product, HEAD, lokale origin/main en GitHub-baseline bij voorbereiding | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
-| Privépakket | 197713 bytes |
-| SHA-256 van het daadwerkelijk afgeleverde pakket | `b085a210efee8eeb94b1c4669efde0baf5f59fe25c39c10b1055c0c3467cde24` |
+| Privépakket | 199797 bytes |
+| SHA-256 van het daadwerkelijk afgeleverde pakket | `9ef5a32d64bfcc393ed7ecb2c5c33e7b53177fbc9d33145e56a523a80690c11a` |
 | Nieuwe hostbestemming | `/volume1/ssot-release-05` |
 | Interpreter | DSM Python 3.8+ met de standaardbibliotheek |
 | Servicecode | huidige image-ID’s, gepinde Git-baseline, bestaande guard |
@@ -57,14 +67,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=197713:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=199797:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="b085a210efee8eeb94b1c4669efde0baf5f59fe25c39c10b1055c0c3467cde24":
+if hashlib.sha256(data).hexdigest()!="9ef5a32d64bfcc393ed7ecb2c5c33e7b53177fbc9d33145e56a523a80690c11a":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-b0d63397.py" "$@"
+' "$H/dsm05-01-b0d63397.py" "$@"
 DSM_READ_ONLY
 ~~~
 
@@ -136,14 +146,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=197713:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=199797:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="b085a210efee8eeb94b1c4669efde0baf5f59fe25c39c10b1055c0c3467cde24":
+if hashlib.sha256(data).hexdigest()!="9ef5a32d64bfcc393ed7ecb2c5c33e7b53177fbc9d33145e56a523a80690c11a":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-b0d63397.py" "$@"
+' "$H/dsm05-01-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~

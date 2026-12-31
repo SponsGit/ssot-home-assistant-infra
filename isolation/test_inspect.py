@@ -1,0 +1,137 @@
+"""Bounded fake-engine fixtures for the remaining DSM service inspection."""
+
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import synology as m
+import boundary as b
+
+
+class InspectMetadata(unittest.TestCase):
+    def setUp(self):
+        self.role=m.b.ROLES[0]
+        self.service=m.SERVICES[self.role]
+        self.cmd=['/bin/sh','-c','exec demo | logger']
+        self.oid='a'*64
+        self.actions=[]
+
+
+    def execute(self,reply):
+        self.assertIn('--format',reply)
+        f=reply[reply.index('--format')+1]
+        self.assertNotIn('{{json .}}',f)
+        self.assertNotIn('{{json .Config.Env}}',f)
+        self.assertNotIn('{{json .Config}}',f)
+        self.assertNotIn('{{.Config.Env}}',f)
+        self.assertLess(len(f),1024)
+        self.actions.append(reply[0])
+        if reply[0]=='image':
+            self.assertIn(reply[-1],['sha256:'+'1'*64])
+            return ['null',json.dumps(self.cmd),'null']
+        self.assertEqual('inspect',reply[0])
+        self.assertIn('--type=container',reply)
+        self.assertIn(reply[-1],(self.oid,self.service))
+        if '.State.Pid' in f:
+            return [self.oid,'/'+self.service,'sha256:'+'1'*64,'running','always','3','0']
+        if '.Config.WorkingDir' in f:
+            return ['bridge','','[]','{}','','{"bridge":{}}']
+        if '.Config.Healthcheck' in f:
+            return ['0:false','none','null',json.dumps(self.cmd),'null','']
+        if '.HostConfig.Memory' in f:
+            return ['0','0','false','json-file']
+        if '.HostConfig.AutoRemove' in f:
+            return ['false','false','null','','null']
+        if '.Config.Env' in f:
+            self.assertIn('split . "="' ,f)
+            self.assertIn('index (split',f)
+            return ['HOME,PATH,']
+        if '.HostConfig.Devices' in f:
+            return ['null','null','null','null']
+        self.fail('unexpected projection')
+
+    def test_projected_cli_only(self):
+        def fake(*args):
+            payload=self.execute(args)
+            return '\n'.join(payload+['END05'])
+        with patch.object(m,'engine',side_effect=fake):
+            row=m.inspect(self.service)
+        self.assertFalse(any(c in self.actions for c in ('exec','update','start')))
+        self.assertIn(self.oid,row['id'])
+        self.assertIn('image',self.actions)
+        self.assertIn('network',row)
+
+    def test_group_failures_are_reported_without_echoing_raw_payloads(self):
+        def fake(*args):
+            if args[0]=='inspect' and 'HostConfig.Memory' in args[args.index('--format')+1]:
+                raise m.Hold('engine template refusal')
+            return '\n'.join(self.execute(args)+['END05'])
+        with patch.object(m,'engine',side_effect=fake):
+            with self.assertRaises(b.Hold) as err:
+                m.inspect(self.service)
+        self.assertIn('limits',str(err.exception))
+        self.assertIn('engine template refusal',str(err.exception))
+
+    def test_cli_mismatch_diagnostic_without_secret_values(self):
+        from subprocess import CompletedProcess
+        for reason in ('No such object:','template: rendering error','unknown flag',
+                       'permission denied','Error loading config file'):
+            ret=CompletedProcess(['inspect'],1,stdout=b'private',stderr=(reason+' private').encode('utf-8'))
+            with patch.object(m,'ENGINE','/unused'),patch.object(m.subprocess,'run',return_value=ret):
+                with self.assertRaises(b.Hold) as seen:
+                    m.engine('inspect','fixture')
+                self.assertNotIn('private',str(seen.exception))
+                self.assertNotIn(self.service,str(seen.exception))
+            self.assertNotEqual(seen.exception.args[0],'raw')
+
+    def test_selectors_cannot_escape_service_scope(self):
+        self.assertTrue(callable(m.inspect))
+        with patch.object(m,'engine') as call:
+            for name in ('--other','not_a_selector/..','../'):
+                with self.assertRaises(b.Hold):
+                    m.inspect(name)
+            call.assert_not_called()
+
+    def test_image_metadata_must_match(self):
+        def template(*args):
+            answer=self.execute(args)
+            if args[0]=='image' and 'Cmd' in args[args.index('--format')+1]:
+                answer[1]=json.dumps(['unexpected'])
+            return '\n'.join(answer+['END05'])
+        with patch.object(m,'engine',side_effect=template):
+            with self.assertRaises(b.Hold):
+                m.inspect(self.service)
+
+    def test_half_metadata_is_not_a_valid_profile(self):
+        def packet(*args):
+            if 'HostConfig.Memory' in args[args.index('--format')+1]:
+                return ''
+            return '\n'.join(self.execute(args)+['END05'])
+        with patch.object(m,'engine',side_effect=packet):
+            with self.assertRaises(b.Hold):
+                m.inspect(self.service)
+
+    def test_similar_counter_alternate(self):
+        called=[]
+        def redirect(*args):
+            if 'HostConfig.Memory' in args[args.index('--format')+1]:
+                called.append(1)
+                if len(called)==1:
+                    raise m.Hold('engine inspect field error')
+            return '\n'.join(self.execute(args)+['END05'])
+        with patch.object(m,'engine',side_effect=redirect):
+            m.inspect(self.service)
+        self.assertEqual(len(called),2)
+
+    def test_bytes_are_bounded(self):
+        from subprocess import CompletedProcess
+        cmdreply=CompletedProcess([],0,stdout=b'X'*132000,stderr=b'')
+        with patch.object(m,'ENGINE','/unused'),patch.object(m.subprocess,'run',return_value=cmdreply):
+            with self.assertRaises(b.Hold):
+                m.engine('inspect','fixture')
+        self.assertIsNotNone(m.inspect)
+
+
+if __name__=='__main__':
+    unittest.main()
