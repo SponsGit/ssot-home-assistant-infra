@@ -301,24 +301,29 @@ def identity(row, name, oid, states, policies):
 def transition(plan, role, phase, new_id=None, call=docker, read=inspect, verify_paths=paths):
     """Advance exactly one role. Keep old and candidate identities throughout."""
     contract(plan)
+    return handoff(plan, role, phase, new_id, call, read, verify_paths, profile, create_args)
+
+
+def handoff(plan, role, phase, new_id, call, read, verify_paths, compare, build):
+    # Both the generic contract and the DSM adapter fence the same two identities.
     spec=plan['roles'][role]
     old=spec['old']
     name=spec['name']
     saved=spec['saved']
     candidate=spec['candidate']
     old_row=read(old)
-    profile(plan,role,old_row,True)
+    compare(plan,role,old_row,True)
     check(old_row['name'] in (name,saved), 'old name drift')
     check(old_row['policy'] in (spec['restart'],'no'), 'old policy drift')
     if phase!='rollback':
         verify_paths(plan,role)
     if phase=='prepare' and not new_id:
         identity(old_row,name,old,['running'],[spec['restart']])
-        fresh=call(*create_args(plan,role))
+        fresh=call(*build(plan,role))
         check(HEX.fullmatch(fresh) and fresh!=old, 'create incomplete')
         fresh_row=read(fresh)
         identity(fresh_row,candidate,fresh,['created'],['no'])
-        profile(plan,role,fresh_row,False)
+        compare(plan,role,fresh_row,False)
         return fresh
     check(new_id and HEX.fullmatch(new_id) and new_id!=old, 'new ID required')
     check(new_id not in set(plan['dormant'].values()) | {x['old'] for x in plan['roles'].values()},'replacement identity')
@@ -358,7 +363,7 @@ def transition(plan, role, phase, new_id=None, call=docker, read=inspect, verify
         call('update','--restart='+spec['restart'],old)
         identity(read(old),name,old,['running'],[spec['restart']])
         return 'ORIGINAL'
-    profile(plan,role,new,False)
+    compare(plan,role,new,False)
     if phase in ('prepare','verify'):
         identity(old_row,name,old,['running'],[spec['restart']])
         identity(new,candidate,new_id,['created'],['no'])
@@ -411,11 +416,11 @@ def permit(body, phase, role, candidate, pin, now):
           'missing evidence')
 
 
-def guard_probe(name, sha):
+def guard_probe(name, sha, archive='/var/lib/ssot/raw', run=docker):
     # No scheduler call and no business script invocation.
     code = ('set -euo pipefail\n'
             'test "$GIT_OPTIONAL_LOCKS:$PYTHONDONTWRITEBYTECODE" = 0:1\n'
-            'test -w /tmp && test -w /home/dev && test -d /var/lib/ssot/raw\n'
+            'test -w /tmp && test -w /home/dev && test -d '+archive+'\n'
             'test -r /ssot/.env && test -r /ssot/'+PROJECT+'/.env\n'
             'test -z "${SSOT_PRODUCTION_REPO_ROOT-}${SSOT_PRODUCTION_REMOTE_REF-}${SSOT_PRODUCTION_BRANCH-}"\n'
             'test -z "${GIT_DIR-}${GIT_WORK_TREE-}${GIT_COMMON_DIR-}${GIT_CONFIG_COUNT-}"\n'
@@ -428,12 +433,12 @@ def guard_probe(name, sha):
             'test -x .venv/bin/python\n'
             'for f in scripts/run_daily_day_ahead_pipeline.sh scripts/run_daily_day_ahead_scheduler.sh scripts/run_em_allocator_cycle.sh scripts/run_energy_raw_cleanup.sh scripts/run_energy_registration_cycle.sh scripts/run_guarded_energy_registration_cycle.sh scripts/run_ha_p1_ingest.sh scripts/run_live_charging_registration_cycle.sh scripts/run_meter_pt15m_current_day.sh scripts/run_meter_pt15m_yesterday.sh; do test -r "$f"; bash -n "$f"; done\n'
             '.venv/bin/python -B -c "import psycopg, sqlalchemy, paho.mqtt.client, dotenv"')
-    docker('exec',
+    run('exec',
            name,'/usr/bin/env','bash','-c',code,'owner-probe',sha)
 
 
-def effective(name):
-    pid=docker('inspect','--type=container','-f','{{.State.Pid}}',name)
+def effective(name,run=docker):
+    pid=run('inspect','--type=container','-f','{{.State.Pid}}',name)
     check(pid.isdecimal() and int(pid)>1,'service PID')
     actual={}
     with open('/proc/'+pid+'/mountinfo') as entries:
@@ -443,7 +448,7 @@ def effective(name):
             if dest==ROOT or dest.startswith(ROOT+'/') or dest.startswith(('/home/','/etc/ssh/','/run/secrets/','/var/lib/ssot/')):
                 check(dest not in actual,'stacked mount')
                 actual[dest]=fields[5].split(',')[0]=='rw'
-    check(pid==docker('inspect','--type=container','-f','{{.State.Pid}}',name),'PID changed')
+    check(pid==run('inspect','--type=container','-f','{{.State.Pid}}',name),'PID changed')
     return actual
 
 

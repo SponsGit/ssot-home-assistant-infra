@@ -1,3 +1,14 @@
+# DSM Git isolation • select the actual release
+
+**[RELEASE-05 • operationele procedure](RELEASE_05.md)** is the only deployable
+contract for the approved three-role isolation at the existing baseline.
+The owner has accepted the real-image mount rehearsal and CONTROL independently
+accepted the original 17 tests. Follow its single read-only probe first.
+Keep the earlier general package below as the reference model for the offline
+archive and unrelated recovery programme. Its broad cold scope, ticket
+inventory, runbook commands and hosted rehearsal have been superseded for the
+narrow change in RELEASE-05. Do not mix the two command sets.
+
 # Synology release isolation • HOLD • operator copy for a later approved window
 
 This kit is for review. Every command below requires the gates of its own phase.

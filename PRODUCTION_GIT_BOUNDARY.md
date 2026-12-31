@@ -28,16 +28,24 @@ Bewaar de originele contexten en alle lokale gegevens. Geen werkboom,
 registratie, stash, gestopte container of origineel volume opruimen.
 
 
-## RELEASE-04 • vrijgave geblokkeerd
+## RELEASE-05 • technische overdracht op de bestaande SHA
 
-De eigenaar heeft het ontwerp goedgekeurd. De [fasehandleiding](isolation/README.md)
-vervangt de eerdere handmatige overdracht. Bewaar alle bestaande registraties,
-twee stashes, vijf stilstaande contexten, de oorspronkelijke checkout en de
-drie actieve identiteiten. De rechtstreekse eigenaarsmeting heeft de eerdere
-foutpositieve melding over het beheerpad afgehandeld. De drie huidige
-consumenten hebben een schrijfbare bron. Een rootproces kan door zijn
-effectieve bevoegdheden de gewone bestandstoets omzeilen. Elke kandidaat
-heeft daarom een aparte alleen-lezen release en begrensde runtimepaden nodig.
+De eigenaar heeft het alleen-lezen gedrag en de toegestane schrijfrechten
+met de bestaande drie images op de echte NAS aangetoond. CONTROL accepteerde
+ook de 17 eerdere tests. De resterende invoer hoort bij het
+[Synology-draaiboek](isolation/RELEASE_05.md). Containers, eerdere checkout,
+oude werkbomen en alle vijf inactieve contexten blijven beschikbaar. Voor
+herstel van de omschakeling volstaan het lokale serviceprofiel, de
+oorspronkelijke ID's en bronkoppelingen, het actuele maandbewijs en de
+overdrachtsbewijzen. De historische archivering heeft een eigen planning.
+
+De proef van effectieve DSM-rechten op de nog aan te maken paden en de
+liveacceptatie per dienst blijven open. Geen goedkeuring voor hostmutaties
+of een functionele update. Alleen de releasebeheerder maakt in een apart
+venster een zelfstandig gepinde productiebron. De basismap en Git blijven
+alleen-lezen voor consumenten, ook na een herstart. Tijdelijke bestandsnamen,
+locks en atomair vervangen van configuratie blijven gebonden aan de
+bewezen dienstpaden.
 
 ## Versiebeheer en bevoegdheden
 
@@ -51,7 +59,20 @@ Ontwikkeling gebruikt zelfstandige clones in het eigen home. Remote SSH blijft
 via de bestaande uitvoerdersnaam bereikbaar. Een standaard beheerclient
 binnen die omgeving mag geen releasebevoegdheid kunnen verkrijgen.
 
-## Inhoud van het pakket
+## Uitvoerbaar profiel
+
+* [DSM-adapter](isolation/synology.py) legt drie afzonderlijke identiteiten
+  vast, houdt oorsprong en kandidaat uit elkaar en controleert één fase per
+  keer. De oorspronkelijke ID blijft de terugkeerbron.
+* [Offline overdracht](isolation/seed.py) valideert per bestand de onafhankelijke
+  code, pack en index, met eigen refs en zonder lokale ontwikkelconfiguratie.
+* [Privépakket](isolation/kit.py) levert een lokaal aan de eigenaar geadresseerd
+  hulpmiddel. De host controleert de aangeleverde bytes vóór uitvoering.
+* [Profieltests](isolation/test_synology.py) gebruiken uitsluitend fictieve
+  invoer en bewaken onder meer de poorten, historische meetbestanden,
+  exclusieve start, maandovergang en fasescheiding.
+
+## Eerder algemeen pakket voor RELEASE-04
 
 | Bestand | Verantwoordelijkheid | Grenzen |
 |---|---|---|

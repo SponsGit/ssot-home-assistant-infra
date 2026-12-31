@@ -1,0 +1,825 @@
+"""Synology RELEASE-05. Offline preparation and explicit one-service handover."""
+import argparse
+import fcntl
+import datetime
+import errno
+import json
+import os
+import re
+import shutil
+import signal
+import hashlib
+import stat
+import shlex
+import seed
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import boundary as b
+
+BASE = 'b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f'
+ORIGIN = 'https://github.com/SponsGit/ssot-home-assistant.git'
+SERVICES = dict(zip(b.ROLES, ["dev-ubuntu","ssot-charging-admin","ssot-bmw-cardata-normalizer"]))
+ENVFILE = Path('/volume1/docker/bmw-cardata-normalizer/.env')
+CODE = Path(b.ROOT)
+APP = b.PROJECT
+HOME = '/home/dev'
+TREE = Path('/volume1/ssot-release-05')
+LIVE = TREE/'state'
+WRITER_HOME = TREE/'writer'
+CHECKOUT = WRITER_HOME/'production'
+CONTROL = TREE/'rollback'
+LEDGER = CONTROL/'services.json'
+ARCHIVE = 'runtime-data/energy_market/raw'
+MARKET = ARCHIVE + '/entsoe/day_ahead_prices/be'
+TRACKED = MARKET + '/2026/04'
+LOCKS = ["/tmp/energy_registration_cycle.lock","/tmp/live_charging_registration_cycle.lock"]
+GIT_SOURCE = 'ssot-release05-source-b0d63397'
+ENGINE = next((p for p in ['/usr/local/bin/docker','/usr/bin/docker','/var/packages/ContainerManager/target/usr/bin/docker']
+               if Path(p).is_file() and os.access(p,os.X_OK)),None)
+check = b.check
+Hold = b.Hold
+
+
+def engine(*args):
+    check(ENGINE and all(isinstance(s,str) for s in args),'engine unavailable')
+    check(args[0] in ('inspect','image','network','create','start','stop','rename','update','exec','top'),
+          'unknown action')
+    if args[0]=='create':
+        check('--name' in args and '--restart=no' in args, 'unfenced creation')
+    if args[0]=='stop':
+        # No escalated kill on timeout. Inspect both IDs before any retry.
+        args=('stop','--time','-1',args[-1])
+    reply=subprocess.run([ENGINE,*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL,timeout=70 if args[0] in ('stop','start') else 12,
+                         env=dict(PATH='/usr/local/bin:/usr/bin:/bin',HOME='/nonexistent',LC_ALL='C'))
+    check(reply.returncode==0 and len(reply.stdout)<131072,
+          'engine response ('+args[0]+')')
+    return reply.stdout.decode().strip()
+
+
+HEALTH="import urllib.request; urllib.request.urlopen('http://127.0.0.1:18081/health', timeout=3).read()"
+
+
+def health_cmd():
+    return 'python -c "'+HEALTH+'"'
+
+
+def inspect(name):
+    check(b.valid_name(name) or b.HEX.fullmatch(name),'unsafe service selector')
+    # Request a fixed allowlist. Only environment variable names cross this boundary.
+    fmt=('{{.Id}}|{{.Name}}|{{.Image}}|{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}|'
+         '{{.HostConfig.NetworkMode}}|{{.Config.WorkingDir}}|{{json .Mounts}}|'
+         '{{json .HostConfig.PortBindings}}|{{.Config.User}}|{{json .NetworkSettings.Networks}}|'
+         '{{.State.ExitCode}}:{{.State.OOMKilled}}|{{.State.Pid}}|{{.RestartCount}}|'
+         '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|'
+         '{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|'
+         '{{range .Config.Env}}{{index (split . "=") 0}},{{end}}|'
+         '{{json .Config.Healthcheck}}|{{.HostConfig.AutoRemove}}|{{.HostConfig.Privileged}}|'
+         '{{json .HostConfig.CapAdd}}|{{.HostConfig.PidMode}}|{{.HostConfig.VolumesFrom}}|'
+         '{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.ReadonlyRootfs}}|'
+         '{{.HostConfig.LogConfig.Type}}|{{json .HostConfig.Devices}}|{{json .HostConfig.Dns}}|'
+         '{{json .HostConfig.ExtraHosts}}|{{json .HostConfig.SecurityOpt}}|{{.Config.StopSignal}}')
+    x=engine('inspect','--type=container','-f',fmt,name).split('|')
+    check(len(x)==33 and b.HEX.fullmatch(x[0]), 'engine schema')
+    check(x[19:21]==['false','false'] and json.loads(x[21]) in (None,[]) and x[22]==''
+          and x[23] in ('[]','<no value>') and x[24:27]==['0','0','false']
+          and all(json.loads(x[k]) in (None,[]) for k in (28,29,30)), 'unsupported engine option')
+    check(x[9] in ('','0','root','0:0','root:root') and x[27] in ('json-file','local','db'),
+          'image user or logging')
+    check(x[32] in ('','SIGTERM','15'), 'unknown termination')
+    mounts={}
+    for m in json.loads(x[7]):
+        check(m['Type']=='bind' and m['Destination'] not in mounts and
+              m.get('Propagation','rprivate')=='rprivate','unmodeled bind')
+        mounts[m['Destination']]=(m['Source'],m['RW'])
+    net=json.loads(x[10])
+    if x[5]=='default' and set(net)=={'bridge'}:
+        x[5]='bridge'
+    check(len(net)==1 and x[5] in net and b.valid_name(x[5]) and x[5] not in ('host','none'),
+          'network mode')
+    nic=net[x[5]]
+    check(not nic.get('IPAMConfig') and not nic.get('Links'),'static network')
+    # Never persist arbitrary argv, health commands, addresses or environment values.
+    template=engine('image','inspect','-f','{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{json .Config.Healthcheck}}',x[2])
+    defaults=template.split('|')
+    check(len(defaults)==3 and [json.loads(v) or [] for v in defaults[:2]]==[json.loads(v) or [] for v in x[15:17]], 'non-default image startup')
+    health=json.loads(x[18])
+    if defaults[2]!=x[18] or x[1].lstrip('/').startswith(SERVICES['admin']):
+        check(x[1].lstrip('/').startswith(SERVICES['admin']) and health and
+              health.get('Test') in (['CMD','python','-c',HEALTH],['CMD-SHELL',health_cmd()]) and
+              health.get('Retries')==3 and
+              [health.get(k) for k in ('Interval','Timeout','StartPeriod')]==[30000000000,5000000000,20000000000],
+              'health contract')
+    opts=json.loads(x[31]) or []
+    check(all(v in ('no-new-privileges:true','no-new-privileges') for v in opts),'security profile')
+    return dict(id=x[0],name=x[1].lstrip('/'),image=x[2],state=x[3],policy=x[4],network=x[5],
+                workdir=x[6],mounts=mounts,ports=json.loads(x[8]) or {},user=x[9],
+                aliases=nic.get('Aliases') or [],network_id=nic.get('NetworkID'),pid=int(x[12]),
+                clean_exit=x[11] in ('0:false','143:false'),restarts=int(x[13]),health=x[14],
+                env_names=sorted(set(x[17].rstrip(',').split(','))),security=opts,logger=x[27])
+
+
+def physical(path, directory=True):
+    p=Path(path)
+    check(p.is_absolute() and p.resolve(strict=True)==p and
+          (p.is_dir() if directory else p.is_file()), 'unexpected file type or alias')
+    check(all(c not in str(p) for c in (',','\n','\r','\x00')), 'bind spelling')
+    return p
+
+
+def mapped(pid):
+    return Path('/proc')/str(pid)/'root'
+
+
+def probe_executor(pid):
+    fs=mapped(pid)
+    project=fs/'ssot'/APP
+    for target in ('.env',APP+'/.env'):
+        file=fs/'ssot'/target
+        check(file.is_file() and not file.is_symlink() and file.stat().st_nlink==1,'private config')
+    venv=project/'.venv'
+    check((venv/'bin/activate').is_file() and (venv/'bin/python').is_symlink()
+          and os.readlink(venv/'bin/python')=='python3'
+          and os.readlink(venv/'bin/python3')=='/usr/bin/python3'
+          and (fs/'usr/bin/python3.12').is_file()
+          and (venv/'bin'/APP.split('/')[-1]).is_file(), 'virtual environment')
+    for exe in ('usr/bin/git','usr/bin/bash','usr/sbin/sshd','usr/bin/flock'):
+        check((fs/exe).is_file(),'missing executable')
+    for pkg in ('paho/mqtt','psycopg','sqlalchemy','dotenv'):
+        check((venv/'lib/python3.12/site-packages'/pkg).is_dir(),'dependency location')
+    check(any((fs/home/'.vscode-server').is_dir() for home in ('home/dev',)), 'remote home')
+    # Bounded passive observation. Never read credentials, process arguments or payloads.
+    return True
+
+
+def private_mounts(role,row):
+    mounts=row['mounts']
+    check(str(CODE) in mounts,'missing checkout')
+    if role!='executor':
+        check(set(mounts)=={str(CODE)}, 'unexpected service mapping')
+        return
+    check(HOME in mounts and '/etc/ssh/sshd_config' in mounts and '/etc/ssh/authorized_keys' in mounts
+          and '/run/secrets/ha_root_ed25519' in mounts, 'private identity')
+    check(any(k.endswith('_key') for k in mounts), 'missing SSH identity')
+    for target,(src,_) in mounts.items():
+        check(target in (str(CODE),HOME,'/run/secrets/ha_root_ed25519') or
+              re.fullmatch('/etc/ssh/(sshd_config|authorized_keys|ssh_host_[a-z0-9]+_key(?:[.]pub)?)',target),
+              'unapproved alias')
+        if target!=str(CODE):
+            physical(src,target==HOME)
+
+
+def rehearsal():
+    for role,service in SERVICES.items():
+        row=inspect(service)
+        check(row['state']=='running' and row['policy']==('always' if role=='executor' else 'unless-stopped'),
+              'role drift')
+        private_mounts(role,row)
+        if role=='executor':
+            prior=physical(row['mounts'][str(CODE)][0])
+            check(b.nonoverlap(prior,TREE) and b.nonoverlap(Path(row['mounts'][HOME][0]),TREE),'source alias')
+            probe_executor(row['pid'])
+            for item in ('.env',APP+'/.env'):
+                physical(prior/item,False)
+            for path in [p for dirs in b.STATE.values() for p in dirs]+[MARKET,TRACKED]:
+                physical(prior/path)
+            b.refs(prior,BASE)
+            check((prior/'.git/HEAD').stat().st_nlink==1,'linked old HEAD')
+        check(row['mounts'][str(CODE)][0]==str(prior),'checkout mismatch')
+        check(row['health'] in ('healthy','none'),'service health')
+        if role=='admin':
+            check(row['health']=='healthy','admin health')
+        if role==b.ROLES[2]:
+            physical(ENVFILE,False)
+        yield role,row
+
+
+def public_contract(row):
+    return {k:v for k,v in row.items() if k not in ('state','pid','policy','clean_exit','restarts','health','name','id','aliases')}
+
+
+def report():
+    """Only metadata and verdicts. No control file, Docker exec, state mutation or business call."""
+    import pwd
+    check(os.geteuid()==0,'host privilege')
+    data={}
+    print('DSM05 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
+          'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
+    try:
+        account=pwd.getpwnam('ssot-release')
+        print('writer_available',account.pw_uid not in (0,1026))
+    except KeyError:
+        print('dedicated_account',False,'reserved_identity_available',writer()==61051)
+    failed=False
+    prior=None
+    for role,service in SERVICES.items():
+        try:
+            print('profile',role,flush=True)
+            row=inspect(service)
+            data[role]=row
+            print(role,'image_start=default','network='+('bridge' if row['network']=='bridge' else 'custom'),
+                  'published',len(row['ports']),'health',row['health'],'prior_restarts',row['restarts'],
+                  'environment_names',len(row['env_names']),'image_workdir',bool(row['workdir']))
+            private_mounts(role,row)
+            fs=mapped(row['pid'])
+            if role=='executor':
+                prior=physical(row['mounts'][str(CODE)][0])
+                probe_executor(row['pid'])
+                source=Path(row['mounts'][HOME][0])/GIT_SOURCE
+                mode=prior.stat().st_mode
+                check(source.parent==physical(source.parent) and b.nonoverlap(prior,source.parent),
+                      'development alias')
+                print('worker_Uid0',row['user'] in ('','0','0:0','root','root:root'),
+                      'developer_can_traverse',bool(mode&0o001))
+                for path in [k for group in b.STATE.values() for k in group]+[TRACKED]:
+                    physical(prior/path)
+                acl=next((str(a) for a in map(Path,['/usr/syno/bin/synoacltool','/usr/syno/sbin/synoacltool'])
+                          if a.is_file()),None)
+                if acl:
+                    def access(q):
+                        v=subprocess.run([acl,'-get',str(q)],stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL,timeout=4)
+                        return 'review' if v.returncode or b'allow:' in v.stdout.lower() else 'posix'
+                    print('acl_candidate_parent',access(TREE.parent),'acl_config',access(prior/APP),
+                          'acl_runtime',access(prior/b.STATE['executor'][0]))
+                for ref in ('.env',APP+'/.env'):
+                    obj=physical(prior/ref,False)
+                    print('config_meta',len(Path(ref).parts),format(obj.stat().st_mode & 0o777,'04o'),
+                          'readable_by_service',os.access(obj,os.R_OK))
+                check(len(set((Path(v[0]).stat().st_dev,Path(v[0]).stat().st_ino) for v in row['mounts'].values()))==len(row['mounts']), 'duplicate source')
+                print('venv_paths=PASS remote_home=PASS',
+                      'source_ready',(source/'.git/HEAD').is_file(),
+                      'dsm_acl_tool',bool(shutil.which('synoacltool')))
+                dev_uid=(fs/'home/dev').stat().st_uid
+                check(dev_uid not in (0,writer()),'shared development identity')
+                print('distinct_writer_possible',True)
+                for sub in b.STATE['executor']:
+                    d=physical(prior/sub)
+                    print('job_state',b.STATE['executor'].index(sub)+1,'legacy_mode',
+                          format(stat.S_IMODE(d.stat().st_mode),'04o'))
+            if role==b.ROLES[2]:
+                physical(ENVFILE,False)
+            if role=='admin':
+                check(row['health']=='healthy','admin startup health')
+            print(role,'input_metadata=PASS','network_assigned',bool(row['network_id']))
+            check(prior and row['mounts'][str(CODE)][0]==str(prior),'legacy source mismatch')
+            check(row['state']=='running' and row['policy']==('always' if role=='executor' else 'unless-stopped'),
+                  'service lifecycle drift')
+            pin(role,row)
+            print(role,'metadata_links',connections(row['pid']))
+        except Hold as err:
+            print(role,'HOLD',str(err),flush=True)
+            failed=True
+        except subprocess.TimeoutExpired:
+            raise Hold('service metadata timeout')
+        except Exception as err:
+            if isinstance(err,TimeoutError):
+                raise
+            print(role,'HOLD',type(err).__name__,flush=True)
+            failed=True
+    check(not failed,'one or more service contracts incomplete')
+    check(os.access(TREE.parent,os.X_OK) and not TREE.parent.stat().st_mode & 0o002,
+          'unprotected parent')
+    check(writer()!=Path(data['executor']['mounts'][HOME][0]).stat().st_uid,'shared release principal')
+    physical(prior/MARKET)
+    check(all(i<=month_now() for i in periods(prior)), 'unreviewed raw horizon')
+    print('history_months',len(periods(prior)),'active_raw_mib',active_size(prior,month_now())//1048576)
+    b.refs(prior,BASE)
+    check(physical(prior/APP/'.venv').is_dir() and not (prior/'.git/index.lock').exists(), 'release input')
+    print('old_pin_matches=yes')
+    for role,row in data.items():
+        check(row['state']=='running' and row['policy']==('always' if role=='executor' else 'unless-stopped'),
+              'role drift')
+        pin(role,row)
+    summary=data['executor']
+    home=Path(summary['mounts'][HOME][0])
+    check(nonalias(prior,home) and b.nonoverlap(prior,TREE) and b.nonoverlap(home,TREE),'source overlap')
+    print('admin_health=PASS port_contract=PASS', 'idle_sample',quiet(summary,prior))
+    print('passive_links_pg_mqtt_ha_or_tls_ssh',connections(summary['pid']))
+    check(all(x['network_id'] for x in data.values()), 'missing network endpoint')
+    print('passive_broker_links',connections(data[b.ROLES[2]]['pid'])[1])
+    print('package_mode','new' if not os.path.lexists(TREE) else 'previously_staged')
+    print('metadata_complete=yes live_application_acceptance=pending')
+    check(not os.path.lexists(TREE),'target occupied')
+    check(shutil.disk_usage(TREE.parent).free>=512*1024**2,'space')
+    print('READ_ONLY_COMPLETE')
+
+
+def month_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y/%m')
+
+
+def periods(prev):
+    """Preserve path and history. Only one live month is copied into protected state."""
+    be=physical(prev/MARKET)
+    result=[]
+    for year in be.iterdir():
+        check(re.fullmatch('20[0-9]{2}',year.name) and not year.is_symlink() and year.is_dir(),'archive structure')
+        for month in year.iterdir():
+            check(len(result)<160 and re.fullmatch('0[1-9]|1[0-2]',month.name)
+                  and month.is_dir() and not month.is_symlink(), 'unexpected archive structure')
+            result.append(year.name+'/'+month.name)
+    check('2026/04' in result, 'tracked history')
+    return sorted(result)
+
+
+def bindings(plan,role):
+    # Existing role paths only. Writable runtime never comes from the staged Git tree.
+    prev=Path(plan['previous'])
+    result={str(CODE):(str(CHECKOUT),False)}
+    def bind(sub,rw=False,source=None):
+        result[str(CODE/sub)]=(str(source if source else prev/sub),rw)
+    for sub in ('.env',APP+'/.env',APP+'/.venv'):
+        bind(sub)
+    if role=='executor':
+        for k,(src,_) in plan['roles'][role]['base']['mounts'].items():
+            if k!=str(CODE):
+                result[k]=(src,k==HOME)
+        for flag in ('energy_registration','live_charging_registration'):
+            bind('runtime-data/'+flag)
+        for sub in b.STATE[role]:
+            bind(sub,True,LIVE/sub)
+        bind(ARCHIVE)
+        bind(MARKET,True,LIVE/MARKET)
+        for part in plan['history']:
+            bind(MARKET+'/'+part)
+    else:
+        for sub in b.STATE[role]:
+            bind(sub,True)
+        if role=='admin':
+            bind(APP+'/runtime-data')
+    return result
+
+
+def launch(plan,role):
+    spec=plan['roles'][role]
+    old=spec['base']
+    args=['create','--name',spec['candidate'],'--restart=no','--network',old['network'],
+          '--security-opt','no-new-privileges:true']
+    if old.get('logger'):
+        args.extend(['--log-driver',old['logger']])
+    if old['workdir']:
+        args.extend(['--workdir',old['workdir']])
+    if old['network']!='bridge':
+        for alias in spec['dns']:
+            args.extend(['--network-alias',alias])
+    for key,published in old['ports'].items():
+        check(re.fullmatch('[0-9]{1,5}/tcp',key) and len(published)==1,'publish scope')
+        binding=published[0]
+        addr,port=binding['HostIp'],binding['HostPort']
+        check(re.fullmatch('(?:[0-9]{1,3}[.]){3}[0-9]{1,3}|',addr) and port.isdecimal(),'port map')
+        args.extend(['--publish',(addr+':' if addr else '')+port+':'+key])
+    if role=='admin':
+        args.extend(['--health-cmd',health_cmd(),'--health-interval','30s','--health-timeout','5s',
+                     '--health-retries','3','--health-start-period','20s'])
+    if role==b.ROLES[2]:
+        args.extend(['--env-file',str(ENVFILE)])
+    args.extend(['--env','GIT_OPTIONAL_LOCKS=0','--env','PYTHONDONTWRITEBYTECODE=1'])
+    for dst,(src,write) in bindings(plan,role).items():
+        b.absolute(src)
+        mount='type=bind,src='+src+',dst='+dst+',bind-propagation=rprivate'
+        args.extend(['--mount',mount if write else mount+',readonly'])
+    # Use the exact local image ID. Never override Entrypoint, Cmd, health or user.
+    return args+[old['image']]
+
+
+def compare(plan,role,row,old):
+    spec=plan['roles'][role]
+    expected=dict(spec['base'])
+    if not old:
+        expected['env_names']=sorted(set(expected['env_names'])|{'PYTHONDONTWRITEBYTECODE','GIT_OPTIONAL_LOCKS'})
+        expected['mounts']={k:list(v) for k,v in bindings(plan,role).items()}
+        expected['security']=row['security']
+        check(row['security'] and (row['state']!='running' or
+              (row['network']=='bridge' or set(spec['dns'])<=set(row['aliases']))), 'privilege or DNS drift')
+    actual=json.loads(json.dumps(public_contract(row)))
+    expected=json.loads(json.dumps(expected))
+    if row['state']!='running' and not actual['network_id']:
+        actual['network_id']=expected['network_id']
+    check(expected==actual,'effective service parity')
+
+
+def nonalias(x,y):
+    return b.nonoverlap(x,y) and not x.samefile(y)
+
+
+def writer():
+    import pwd
+    try:
+        uid=pwd.getpwnam('ssot-release').pw_uid
+    except KeyError:
+        uid=61051
+        try:
+            pwd.getpwuid(uid)
+        except KeyError:
+            return uid
+        raise Hold('reserved writer UID already in use')
+    check(uid>=1024 and uid!=1026 and sum(u.pw_uid==uid for u in pwd.getpwall())==1,'exclusive account')
+    return uid
+
+
+def mounts_ready(plan,role):
+    root=physical(CHECKOUT)
+    b.refs(root,BASE)
+    check(root.stat().st_uid==plan['writer_uid']==writer() and root.parent.stat().st_uid==writer()
+          and not root.parent.stat().st_mode & 0o077,'release ownership')
+    for leaf in ('.git','.git/refs','.git/objects',APP+'/src',APP+'/scripts'):
+        node=physical(root/leaf)
+        check(node.stat().st_uid==writer() and not node.stat().st_mode & 0o022,'writer drift')
+    for key in ('objects/info/alternates','objects/info/http-alternates','commondir','worktrees','index.lock'):
+        check(not os.path.lexists(root/'.git'/key),'shared release metadata')
+    prev=physical(plan['previous'])
+    for dest,(src,rw) in bindings(plan,role).items():
+        source=Path(src)
+        check(source.resolve(strict=True)==source and not source.is_symlink(), 'changed bind source')
+        check(not any(source.samefile(root/q) for q in ('.git','.git/objects','.git/refs',APP+'/src',APP+'/scripts')),
+              'Git or code alias')
+        if dest.startswith('/ssot/'):
+            placeholder=root/dest[len('/ssot/'):]
+            check(placeholder.resolve(strict=True)==placeholder and placeholder.is_dir()==source.is_dir(),
+                  'missing bind placeholder')
+        if rw and role=='executor' and dest!=HOME:
+            check(source.stat().st_uid==0 and source.stat().st_mode & 0o077==0,'task directory access')
+    if role=='executor':
+        check(plan['month']==month_now() and
+              [s for s in periods(prev) if s<plan['month']]==plan['history'],'calendar changed')
+
+
+def pin(role,row):
+    check(row['state']=='running' and role in b.ROLES,'unapproved service')
+    check((role in ('executor','admin') and bool(row['ports'])) or
+          (role==b.ROLES[2] and not row['ports']), 'unexpected exposure')
+    check(row['mounts'][b.ROOT][1] and row['network'] not in ('host','none'), 'legacy bind parity')
+    check(row['name']==SERVICES[role] and row['health'] in ('none','healthy') and
+          row['state']=='running' and row['network_id'], 'unstable source')
+    check(row['ports'].keys()==({'22/tcp'} if role=='executor' else {'18081/tcp'} if role=='admin' else set()),
+          'unmodeled port')
+    for port,targets in row['ports'].items():
+        check(len(targets)==1 and targets[0]['HostPort'].isdecimal() and
+              0<int(targets[0]['HostPort'])<65536,'ambiguous published port')
+    suffix='-r05-'+row['id'][:10]
+    return dict(old=row['id'], name=row['name'],restart=row['policy'],image=row['image'],
+                saved=row['name']+'-kept'+suffix,candidate=row['name']+'-stage'+suffix,
+                dns=sorted({a for a in row['aliases'] if b.valid_name(a)
+                            and not row['id'].startswith(a) and not a.startswith('sha256:')}),
+                base=public_contract(row))
+
+
+def plan_now():
+    rows=dict(rehearsal())
+    prior=physical(rows['executor']['mounts'][str(CODE)][0])
+    check(nonalias(prior,physical(rows['executor']['mounts'][HOME][0])) and
+          b.nonoverlap(prior,TREE) and b.nonoverlap(physical(rows['executor']['mounts'][HOME][0]),TREE),
+          'host release overlap')
+    now=month_now()
+    history=periods(prior)
+    check(all(k<=now for k in history) and now>'2026/04','unexpected archive horizon')
+    check(writer() != Path(rows['executor']['mounts'][HOME][0]).stat().st_uid,'shared release principal')
+    return dict(sha=BASE,previous=str(prior),release=str(CHECKOUT),writer_uid=writer(),
+                month=now,history=[k for k in history if k<now],dormant={},
+                roles={role:pin(role,row) for role,row in rows.items()})
+
+def active_size(prior,month):
+    check(re.fullmatch('20[0-9]{2}/(?:0[1-9]|1[0-2])',month),'UTC archive partition')
+    # Bound to current month. Existing history is mounted in place read-only.
+    current=prior/MARKET/month
+    if not os.path.lexists(current):
+        return 0
+    physical(current)
+    size=0
+    for i,f in enumerate(current.iterdir()):
+        info=f.lstat()
+        check(i<1500 and stat.S_ISREG(info.st_mode) and info.st_nlink==1 and
+              f.suffix in ('.xml','.json','.gz'), 'unmodeled monthly input')
+        size+=info.st_size
+        check(size<=24*1024*1024,'monthly handoff exceeds cap')
+    return size
+
+
+def connections(pid):
+    # Count established connections in the existing network namespace; no addresses in output.
+    counts=[0,0,0,0]
+    for proto in ('tcp','tcp6'):
+        path=Path('/proc')/str(pid)/'net'/proto
+        if not path.is_file():
+            continue
+        with path.open() as stream:
+            for i,line in enumerate(stream):
+                if i>=256:
+                    break
+                cells=line.split()
+                if len(cells)<4 or cells[3]!='01':
+                    continue
+                port=int(cells[2].rsplit(':',1)[-1],16)
+                for k,values in enumerate(((5432,), (1883,8883),(8123,443),(22,))):
+                    counts[k]+=int(port in values)
+    return counts
+
+
+def quiet(service,prior):
+    # A quiet sample is instantaneous. No lock is acquired and no task is invoked.
+    fs=mapped(service['pid'])
+    if os.path.lexists(prior/b.STATE['executor'][2]/'cycle.lock'):
+        return False
+    for lock in LOCKS:
+        f=fs/lock.lstrip('/')
+        if not f.exists():
+            continue
+        meta=f.stat()
+        key='%02x:%02x:%d'%(os.major(meta.st_dev),os.minor(meta.st_dev),meta.st_ino)
+        with open('/proc/locks') as rows:
+            for i,line in enumerate(rows):
+                if i>2048 or key in line.split():
+                    return False
+    # Compare process names only. Avoid reading arguments or remote workspaces.
+    commands=engine('top',service['id'],'-eo','comm').splitlines()[1:]
+    return not any(x.strip().startswith(('python','bash','git','flock','sh','run_')) for x in commands)
+
+
+def save(path,data):
+    with path.open('xb') as f:
+        f.write(json.dumps(data,sort_keys=True,separators=(',',':')).encode())
+        f.flush()
+        os.fsync(f.fileno())
+    fd=os.open(path.parent,os.O_DIRECTORY|os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def backup(plan):
+    """Only material that will change. Old services and all original binds stay in place."""
+    check(physical(TREE.parent)==TREE.parent and not TREE.parent.stat().st_mode & 0o002,
+          'unprotected public parent')
+    check(not os.path.lexists(TREE) and TREE.parent.resolve()==TREE.parent,'new release area required')
+    check(shutil.disk_usage(TREE.parent).free>=512*1024**2,'space')
+    TREE.mkdir(mode=0o700)
+    CONTROL.mkdir(mode=0o700)
+    save(LEDGER,plan)
+    check(TREE.stat().st_uid==0 and not TREE.stat().st_mode & 0o077,'recovery confidentiality')
+    check(load_plan()==plan,'recovery readback')
+    for role,svc in plan['roles'].items():
+        old=inspect(svc['old'])
+        b.identity(old,svc['name'],svc['old'],['running'],[svc['restart']])
+        compare(plan,role,old,True)
+        check(old['mounts'][str(CODE)]==[plan['previous'],True] or
+              tuple(old['mounts'][str(CODE)])==(plan['previous'],True),'fallback checkout')
+    save(CONTROL/'verified.json',dict(sha=BASE,digest=seal(LEDGER),images=3))
+
+
+def seal(file):
+    b.private_file(file)
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def load_plan():
+    data=json.loads(LEDGER.read_text())
+    check(data['sha']==BASE and data['release']==str(CHECKOUT) and set(data['roles'])==set(b.ROLES),'record drift')
+    return data
+
+
+def prepare(index):
+    check(len(index)==2351 and seed.PIN==BASE,'kit incomplete')
+    plan=plan_now()
+    source=physical(Path(plan['roles']['executor']['base']['mounts'][HOME][0])/GIT_SOURCE)
+    check(b.nonoverlap(source,TREE) and b.nonoverlap(source,physical(plan['previous'])),
+          'seed alias')
+    backup(plan)
+    principal=plan['writer_uid']
+    WRITER_HOME.mkdir(mode=0o700)
+    code=CHECKOUT
+    # Owner-only bounded transfer. A new NAS principal does not require access
+    # to the developer home. Only the fresh release gets the dedicated UID.
+    seed.materialize(source,code,index)
+    # Only new binds get placeholders. No copy of a key or private environment.
+    for path in list(b.STATE['executor'])+b.STATE['admin']+b.STATE[b.ROLES[2]]+[ARCHIVE,MARKET]:
+        (code/path).mkdir(mode=0o755,parents=True,exist_ok=True)
+    for previous_month in plan['history']:
+        (code/MARKET/previous_month).mkdir(mode=0o755,parents=True,exist_ok=True)
+    for sub in ('.env',APP+'/.env'):
+        (code/sub).touch(mode=0o600,exist_ok=False)
+    check((code/APP/'.venv/bin/activate').is_file(), 'activation')
+    # Only this newly created tree. Never follow virtual environment symlinks.
+    for folder,dirs,files in os.walk(code,topdown=False,followlinks=False):
+        for leaf in files+dirs:
+            fp=Path(folder)/leaf
+            check(fp.is_symlink() or fp.is_dir() or fp.stat().st_nlink==1,'release link')
+            os.chown(fp,principal,-1,follow_symlinks=False)
+        os.chown(folder,principal,-1)
+    b.refs(code,BASE)
+    os.chown(WRITER_HOME,principal,-1)
+    LIVE.mkdir(mode=0o700)
+    for sub in b.STATE['executor']+[MARKET]:
+        (LIVE/sub).mkdir(mode=0o700,parents=True)
+        check(not (LIVE/sub).stat().st_mode & 0o077,'DSM inheritance')
+    for previous_month in plan['history']:
+        (LIVE/MARKET/previous_month).mkdir(mode=0o700,parents=True)
+    for role in b.ROLES:
+        mounts_ready(plan,role)
+    save(CONTROL/'prepared.json',dict(sha=BASE,digest=seal(LEDGER)))
+    print('PREPARED_FILES_ONLY')
+
+
+def copy_month(plan):
+    check(plan['month']==month_now(), 'UTC boundary: restage before offline handoff')
+    old=Path(plan['previous'])
+    src=old/MARKET/plan['month']
+    dst=LIVE/MARKET/plan['month']
+    needed=active_size(old,plan['month'])
+    check(needed+128*1024**2<shutil.disk_usage(TREE).free,'storage drift')
+    if not os.path.lexists(dst):
+        dst.mkdir(mode=0o700,parents=True)
+    if src.is_dir():
+        import filecmp
+        for item in src.iterdir():
+            out=dst/item.name
+            if not os.path.lexists(out):
+                with item.open('rb') as i,out.open('xb') as o:
+                    shutil.copyfileobj(i,o,length=65536)
+                    o.flush()
+                    os.fsync(o.fileno())
+            check(not out.is_symlink() and filecmp.cmp(item,out,shallow=False),'monthly copy mismatch')
+        check(active_size(old,plan['month'])==needed and
+              {x.name for x in src.iterdir()}=={x.name for x in dst.iterdir()},'monthly writer detected')
+    else:
+        check(not any(dst.iterdir()),'unaccounted data')
+
+
+def protected_call(plan,role,phase,*args):
+    spec=plan['roles'][role]
+    # Check each state transition in the same private lock. The old and new IDs are immutable.
+    if args[0]=='create':
+        check(phase=='prepare' and args[-1]==spec['image'],'creation scope')
+        check(args[-1]==spec['image'],'local image pin')
+        check(args[-1]==spec['image'] and args[1:3]==('--name',spec['candidate']),
+              'creation identity')
+    elif args[0] in ('rename','stop','start','update'):
+        check(phase in ('switch','rollback'),'lifecycle scope')
+        if role=='executor' and args[0]=='update' and args[1]=='--restart=no':
+            current=inspect(args[-1])
+            check(quiet(current,Path(plan['previous'])),'active task')
+        if role=='executor' and args[0]=='stop':
+            check(quiet(inspect(args[-1]),Path(plan['previous'])),'writer at stop')
+        if args[0]=='start' and role=='executor' and phase=='switch':
+            check(month_now()==plan['month'],'UTC turnover before candidate start')
+        if args[0]=='start':
+            other=spec['old'] if args[-1]!=spec['old'] else pinned_id(role)
+            if args[-1]!=spec['old']:
+                compare(plan,role,inspect(args[-1]),False)
+            check(inspect(other)['state'] in ('created','exited') and inspect(other)['policy']=='no',
+                  'second writer not fenced')
+    else:
+        raise Hold('unknown engine transition')
+    return engine(*args)
+
+
+def pinned_id(role):
+    receipt=CONTROL/(role+'.json')
+    b.private_file(receipt)
+    oid=json.loads(receipt.read_text())['id']
+    check(b.HEX.fullmatch(oid),'invalid candidate receipt')
+    return oid
+
+
+def ready(plan,role,cid):
+    svc=plan['roles'][role]
+    row=inspect(cid)
+    b.identity(row,svc['name'],cid,['running'],[svc['restart']])
+    compare(plan,role,row,False)
+    b.identity(inspect(svc['old']),svc['saved'],svc['old'],['exited'],['no'])
+    check(row['health'] in ('none','healthy') and row['restarts']==0,'unstable candidate')
+    flags=b.effective(cid,run=engine)
+    check(flags=={dest:rw for dest,(_,rw) in bindings(plan,role).items()},'effective mount drift')
+    if role=='executor':
+        b.guard_probe(cid,BASE,archive=str(CODE/ARCHIVE),run=engine)
+        engine('exec',cid,'/usr/bin/env','bash','-ec',
+               'test -x /usr/sbin/sshd && test -w /tmp && cd /ssot/'+APP+
+               ' && .venv/bin/python -IB -c "import psycopg, sqlalchemy, dotenv, paho.mqtt.client"')
+    print(role,'RUNTIME_OK passive_links',connections(row['pid']))
+
+
+def perform(plan,phase,role):
+    spec=plan['roles'][role]
+    other_id=None if phase=='prepare' else pinned_id(role)
+    prior=physical(plan['previous'])
+    b.refs(prior,BASE)
+    if phase=='validate':
+        ready(plan,role,other_id)
+        return
+    if phase=='switch':
+        check(not any((CONTROL/(k+'.returned')).exists() for k in b.ROLES),'window already reversed')
+        for who in b.ROLES:
+            pinned_id(who)
+            if who!=role:
+                peer=plan['roles'][who]
+                row=inspect(peer['name'])
+                check(row['state']=='running' and row['policy']==peer['restart']
+                      and row['health'] in ('healthy','none'), 'peer drift')
+                if row['id']==peer['old']:
+                    compare(plan,who,row,True)
+                else:
+                    check(row['id']==pinned_id(who),'peer ID')
+                    ready(plan,who,row['id'])
+        if role=='executor' and inspect(spec['old'])['state']=='running':
+            current=inspect(spec['old'])
+            check(quiet(current,prior),'executor in use')
+            copy_month(plan)
+            check(quiet(current,prior),'writer started')
+    if phase=='rollback':
+        check(inspect(spec['old'])['image']==spec['image'],'fallback image drift')
+    outcome=b.handoff(plan,role,phase,other_id,
+                      lambda *args:protected_call(plan,role,phase,*args),
+                      inspect,mounts_ready,compare,launch)
+    if phase=='prepare':
+        save(CONTROL/(role+'.json'),dict(id=outcome,sha=BASE))
+        outcome='CANDIDATE_STOPPED'
+    if phase=='rollback' and not (CONTROL/(role+'.returned')).exists():
+        save(CONTROL/(role+'.returned'),dict(original=True))
+    print(role,outcome)
+
+
+def gating(plan):
+    check(physical(TREE)==TREE and physical(CONTROL)==CONTROL and
+          not TREE.stat().st_mode & 0o077 and not CONTROL.stat().st_mode & 0o077
+          and TREE.stat().st_uid==CONTROL.stat().st_uid==0,'control ownership')
+    for leaf in ('verified.json','prepared.json'):
+        rec=CONTROL/leaf
+        b.private_file(rec)
+        item=json.loads(rec.read_text())
+        check(item['sha']==BASE and item['digest']==seal(LEDGER),'recovery proof mismatch')
+    check(plan['sha']==BASE,'release mismatch')
+
+
+def gate_status(plan):
+    for role,svc in plan['roles'].items():
+        old=inspect(svc['old'])
+        compare(plan,role,old,True)
+        print(role,'old',old['state'],old['policy'],'original_name',old['name']==svc['name'])
+        if (CONTROL/(role+'.json')).exists():
+            active=inspect(pinned_id(role))
+            print(role,'replacement',active['state'],active['policy'],active['health'],
+                  'primary_name',active['name']==svc['name'],'restarts',active['restarts'])
+            check(not (active['state']==old['state']=='running'),'simultaneous consumers')
+
+
+def authorize(action,role,permission):
+    check(action in ('probe','status','validate') or permission==
+          (action if not role else action+'-'+role),'separate owner approval required')
+
+
+def dispatch(argv,index):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action',choices=['probe','stage','status','prepare','verify','switch','validate','rollback'])
+    parser.add_argument('role',choices=b.ROLES,nargs='?')
+    parser.add_argument('--approve')
+    args=parser.parse_args(argv)
+    check(os.geteuid()==0,'DSM owner only')
+    check((args.action in ('probe','stage','status'))==(args.role is None),'role scope')
+    authorize(args.action,args.role,args.approve)
+    if args.action=='probe':
+        check(sys.version_info>=(3,8),'DSM Python 3.8+')
+        check(ENGINE and os.path.exists('/proc/self/status'),'engine path or proc')
+        report()
+        return
+    os.umask(0o077)
+    directory=physical(TREE.parent if args.action=='stage' else CONTROL)
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if args.action=='stage':
+            prepare(index)
+            return
+        b.private_file(LEDGER)
+        plan=load_plan()
+        gating(plan)
+        if args.action=='status':
+            gate_status(plan)
+            return
+        perform(plan,args.action,args.role)
+    finally:
+        os.close(fd)
+
+
+def main(argv,index):
+    def timeout(*_):
+        raise Hold('time budget')
+    signal.signal(signal.SIGALRM,timeout)
+    signal.alarm(48 if argv==['probe'] else 260)
+    try:
+        dispatch(argv,index)
+        return 0
+    except Hold as exc:
+        # Only constant reasons from this kit. No exception detail from external processes.
+        print('HOLD',str(exc),file=sys.stderr)
+    except OSError as exc:
+        print('HOLD: host metadata or tool unavailable',errno.errorcode.get(exc.errno,'unknown'),file=sys.stderr)
+    except Exception as exc:
+        print('HOLD',type(exc).__name__,file=sys.stderr)
+    finally:
+        signal.alarm(0)
+    return 2
