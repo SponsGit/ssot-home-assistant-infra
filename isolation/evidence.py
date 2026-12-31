@@ -20,7 +20,7 @@ check=b.check
 ENVIRONMENTS=('.env', b.PROJECT+'/.env','engine.env')
 VENV=b.PROJECT+'/.venv'
 SPECIAL=('PAUSED','LIVE_APPLY_ENABLED')
-PROTOCOL='DSM07.2'
+PROTOCOL='DSM07.3'
 ENV_KEYS=set("""DATABASE_URL MIGRATION_DATABASE_URL ENTSOE_API_TOKEN RAW_ARCHIVE_ROOT
 LOG_LEVEL ENERGY_PRICE_VAT_RATE REGULATED_TARIFF_REGION_CODE CREG_REIMBURSEMENT_REGION_CODE
 HA_URL HA_BASE_URL HA_TOKEN MQTT_HOST MQTT_PORT MQTT_USERNAME MQTT_PASSWORD
@@ -124,7 +124,14 @@ def contracts(rows,allow_extensions=False):
           {'HA_URL','HA_BASE_URL'} & (set(project)|set(rows['.env'])),'HA reference absent')
     broker=rows['engine.env']
     check({'MQTT_HOST','MQTT_USERNAME','MQTT_PASSWORD'}<=set(broker),'normalizer contract')
-    for key in ('MQTT_HOST','MQTT_PORT','MQTT_USERNAME','MQTT_PASSWORD'):
+    # Docker receives engine.env independently. Authentication is scoped to
+    # the service. Neither account may supply one field for the other.
+    pair={'MQTT_USERNAME','MQTT_PASSWORD'}
+    check(not (set(project)&pair) or pair<=set(project),'partial project broker account')
+    if pair<=set(project):
+        check((project['MQTT_USERNAME']==broker['MQTT_USERNAME'])==
+              (project['MQTT_PASSWORD']==broker['MQTT_PASSWORD']),'hybrid broker account')
+    for key in ('MQTT_HOST','MQTT_PORT'):
         check(key not in project or project[key]==broker.get(key,'1883' if key=='MQTT_PORT' else None),
               'broker route conflict')
     for key in ('HA_URL','HA_BASE_URL','HA_TOKEN','DATABASE_URL','RAW_ARCHIVE_ROOT','ENTSOE_API_TOKEN'):
@@ -337,6 +344,20 @@ def ssh_detail(files,canonical):
     def login():
         lines=[x for x in bounded(entry).decode('ascii').splitlines() if x.strip() and not x.startswith('#')]
         print('login_records',len(lines))
+        check(1<=len(lines)<=8,'access record limit')
+        recognized=set()
+        distinct=set()
+        invalid=0
+        for pos,line in enumerate(lines,1):
+            try:
+                digest=hashlib.sha256(public_blob(line)).hexdigest()
+            except (ValueError,b.Hold):
+                invalid+=1
+                continue
+            distinct.add(digest)
+            if digest==canonical['login']:
+                recognized.add(pos)
+        print('pinned_login_positions',sorted(recognized),'unique',len(distinct),'unsupported',invalid)
         check(len(lines)==1,'access count')
         blob=public_blob(lines[0])
         print('login_framing=PASS')
@@ -357,6 +378,8 @@ def marker_detail(work):
     for i,(src,_) in enumerate(c.markers(work)):
         check(src.is_absolute() and src.resolve(strict=True)==src,'marker root')
         totals=dict(files=0,dirs=0,unsafe=0)
+        classes=dict(marker_prefix=0,metadata=0,other=0)
+        check(i in (0,1),'marker source index')
         state='ABSENT'
         with os.scandir(src) as scan:
             for j,item in enumerate(scan):
@@ -367,12 +390,21 @@ def marker_detail(work):
                     state='REGULAR' if regular and st.st_size<=1024 else 'UNSAFE'
                 elif item.name=='logs' and stat.S_ISDIR(st.st_mode):
                     continue
-                elif regular:
-                    totals['files']+=1
-                elif stat.S_ISDIR(st.st_mode):
-                    totals['dirs']+=1
                 else:
-                    totals['unsafe']+=1
+                    if regular:
+                        totals['files']+=1
+                    elif stat.S_ISDIR(st.st_mode):
+                        totals['dirs']+=1
+                    else:
+                        totals['unsafe']+=1
+                    if item.name.startswith(SPECIAL[i]+'.') or item.name.startswith(SPECIAL[i]+'_'):
+                        classes['marker_prefix']+=1
+                    elif item.name in ('@eaDir','.DS_Store','#recycle','Thumbs.db'):
+                        classes['metadata']+=1
+                    else:
+                        classes['other']+=1
+        if sum(classes.values()):
+            print('neighbor_shape',i+1,classes,'disposition=HOLD')
         print(('task10_pause','task13_live')[i],state,'siblings',totals)
     check_markers(work)
 
@@ -399,6 +431,8 @@ def wrapper_detail(work,index):
         except (OSError,b.Hold,RuntimeError):
             result='unreadable'
         counts[result]+=1
+        if result=='mode_only':
+            print('permission_ordinal',number,'expected_exec',pin[0]=='X')
         if result!='exact' and len(differences)<6:
             differences.append((number,result))
     print('wrappers',counts,'first_ordinals',differences)
@@ -424,7 +458,10 @@ def config_detail(files):
                 print(role,'missing',key)
     if 'HA_TOKEN' not in set(root)|set(project) or not {'HA_URL','HA_BASE_URL'} & (set(root)|set(project)):
         print('ha_reference_missing')
-    for key in ('MQTT_HOST','MQTT_PORT','MQTT_USERNAME','MQTT_PASSWORD'):
+    if {'MQTT_USERNAME','MQTT_PASSWORD'}<=set(project)&set(broker):
+        if all(project[key]!=broker[key] for key in ('MQTT_USERNAME','MQTT_PASSWORD')):
+            print('distinct_accounts=INDEPENDENT_APPROVAL_REQUIRED')
+    for key in ('MQTT_HOST','MQTT_PORT'):
         if key in project and project[key]!=broker.get(key,'1883' if key=='MQTT_PORT' else None):
             print('broker_conflict',key)
     for key in ('HA_URL','HA_BASE_URL','HA_TOKEN','DATABASE_URL','RAW_ARCHIVE_ROOT','ENTSOE_API_TOKEN'):
@@ -467,14 +504,13 @@ def diagnose(index,canonical):
     print(PROTOCOL,'DIAGNOSTIC_ONLY',flush=True)
     work,row=read_plan()
     files=c.sources(work)
-    status=[report('receipt_schema',lambda:receipt_shapes(m.TREE.parent/'docker/devcontainer-build/rollback')),
-            report('ssh_source',lambda:ssh_detail(files,canonical)),
+    status=[report('ssh_source',lambda:ssh_detail(files,canonical)),
             report('markers',lambda:marker_detail(work)),
             report('github_wrappers',lambda:wrapper_detail(work,index)),
-            report('config_contract',lambda:config_detail(files)),
-            report('python_metadata_only',lambda:rt.inventory(files[VENV][0],index,detail=True))]
+            report('config_shape_only',lambda:config_detail(files))]
     final=m.inspect(m.SERVICES['executor'])
     check((row['id'],row['pid'],row['mounts'])==(final['id'],final['pid'],final['mounts']),'executor drift')
+    print('python=INDEPENDENT_REFERENCE_REQUIRED identities=OWNER_REVIEW')
     print('READ_ONLY_DIAGNOSIS_COMPLETE','holds',status.count(False),'RELEASE_HOLD')
     check(all(status),'per-source review required')
 
@@ -571,12 +607,8 @@ def verify_config_by_source(files,proof):
         if proof and proof['files'].get(name)==c.snapshot(path):
             continue
         for key in sorted(rows[name]):
-            if key=='RAW_ARCHIVE_ROOT':
-                # Already constrained to the audited immutable mount by contracts().
-                continue
-            if key=='RAW_ARCHIVE_ROOT':
-                continue
-            other=read_credential('input '+str(i)+' / '+key)
+            role=('root','project','normalizer')[i-1]
+            other=read_credential(role+' / '+key)
             check(other and hmac.compare_digest(other.encode(),rows[name][key].encode()),
                   'independent local field drift')
 

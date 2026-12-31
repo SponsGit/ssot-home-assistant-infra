@@ -1,4 +1,4 @@
-# RELEASE-07 • DSM07.2 • gerichte opvolging van de NAS-meting
+# RELEASE-07 • DSM07.3 • Git-modi en gescheiden serviceaccounts
 
 **Alleen de controle `diagnose` is nu aan de orde. Productie en RELEASE blijven op HOLD.**
 Gebruik één rechtstreekse DSM-SSH-sessie met de vertrouwde serveridentiteit.
@@ -8,9 +8,9 @@ schrijvers, gekoppelde bronnen, locks, logging en terugkeer blijven gelden.
 
 | Levering | Waarde |
 |---|---|
-| Privépakket | `dsm07-02-b0d63397.py` in het bestaande ontwikkelhome |
-| Lengte | 238164 bytes |
-| Pakket-SHA-256 | `14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec` |
+| Privépakket | `dsm07-03-b0d63397.py` in het bestaande ontwikkelhome |
+| Lengte | 240428 bytes |
+| Pakket-SHA-256 | `143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882` |
 | [GitHub-productbaseline](https://github.com/SponsGit/ssot-home-assistant/blob/b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f) | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
 | [GitHub-infrastructuurbron](https://github.com/SponsGit/ssot-home-assistant-infra/tree/524b09e2473503c5ba7a40ac2b554c35e76bc0a6) | `524b09e2473503c5ba7a40ac2b554c35e76bc0a6` |
 | Canonieke bronlijst | 2351 paden, bewaard uit de geverifieerde onafhankelijke bronoverdracht |
@@ -40,14 +40,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=238164:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=240428:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec":
+if hashlib.sha256(data).hexdigest()!="143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-02-b0d63397.py" "$@"
+' "$H/dsm07-03-b0d63397.py" "$@"
 DSM_DIAGNOSTIC_ONLY
 ~~~
 
@@ -59,7 +59,44 @@ Een groeps-HOLD of `PRIOR_OR_INDEPENDENT_REBUILD` vraagt afhandeling van
 die bron. Een ontbrekend volledig bestand verplicht niemand alle private
 invoer opnieuw te verzamelen.
 
-## Opvolging van de vier groepsblokkades uit DSM07.1
+## Beslissingen na de eigenaarsmeting DSM07.2
+
+**Gebruik uitsluitend de nieuwe opdracht hierboven.** De oude referentie had
+de uitvoerbit van het overdrachtsbestandssysteem overgenomen. Van 2.348
+Git-objecten kregen 394 reguliere bestanden daardoor een onjuiste X in het
+pakket. Elk object is met type, lengte, object-ID en inhoud opnieuw vergeleken
+met de gepinde Git-commit. De drie transportrecords blijven apart gebonden.
+Bij de 114 scripts zijn 82 uitvoerbaar en 32 regulier. De gemelde 95 gelijke
+en 19 afwijkende uitvoerbits zijn met de oude referentie gemeten. Zowel de
+inhoud als de juiste modus moet overeenkomen voor acceptatie. Ook de nieuwe
+checkout moet de bedoelde modus bij teruglezing opleveren. Pas de oude
+checkout nooit aan om een controle te laten slagen.
+
+De vervolgcontrole beperkt zich tot de vier open groepen. De vorige
+inventaris van mogelijke herstelbewijzen en van de Python-omgeving blijft staan.
+
+- De onderzochte geschiedenis van de vertrouwde SSH-bron bevat één login.
+  Twee actieve regels op de NAS blijven HOLD. De diagnose toont uitsluitend
+  welke posities overeenkomen, hoeveel afzonderlijke publieke identiteiten
+  leesbaar zijn en hoeveel regels een afwijkende vorm hebben. Ook een
+  duplicaat blijft geblokkeerd. Behoud beide regels en de bestaande sessie.
+- De pauzemarker van taak 10 ontbreekt en de livemarker van taak 13 bestaat.
+  De zes overige bestanden en vier mappen bij taak 10 maken automatische
+  overdracht van die map onveilig. De kit telt bekende metadata en namen
+  met markerprefix uitsluitend op vorm. Zij leest geen inhoud van die
+  buren. Ook bij een herkenbare vorm blijft de volledige map geblokkeerd.
+- De executor verwerkt het projectbestand. De normalizer krijgt uitsluitend
+  zijn eigen enginebestand via Docker. De twee gebruikersnamen en wachtwoorden
+  mogen per dienst verschillen als beide delen afzonderlijk aanwezig zijn en
+  beide verschillen. Een hybride paar, een onvolledige combinatie en
+  routeverschillen blokkeren. De latere broncontrole vraagt per dienst
+  afzonderlijke bewijsvoering. Een geslaagde vormcontrole vervangt die nooit.
+- De zes versieverschillen en acht extra distributies blijven reden voor
+  de bestaande onafhankelijke Python-route. De gewijzigde uitvoerreferentie
+  kan de gedeeltelijke Git-vergelijking beïnvloeden. Aan de afhankelijkheden
+  en het aantal versies verandert zij niets. Geen installatie of overdracht.
+
+## Historische interpretatie van DSM07.1 en DSM07.2
 
 De referentie en de drie letterlijke invoercontroles slaagden. De laatste
 controle vond zes mogelijke bewijsstukken in gebied 2. De vervolgopdracht
@@ -208,14 +245,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=238164:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=240428:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec":
+if hashlib.sha256(data).hexdigest()!="143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-02-b0d63397.py" "$@"
+' "$H/dsm07-03-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~
@@ -258,7 +295,7 @@ omschakeling en terugkeer zijn afzonderlijk. Dit dossier verleent geen daarvan.
 De gerichte offlinecontroles toetsen vervanging, ontbrekende bronnen, afwijkende
 eigenaarinvoer, markerdrift, SSH-verwisseling, padinjectie, wijzigingen tijdens
 beoordeling, de gekoppelde kit en het afzonderlijke alleen-lezen toegangspunt.
-De 39 geslaagde controles omvatten acht nieuwe diagnosetests.
+De 45 gerichte controles omvatten acht diagnosetests en zes nieuwe bronproeven.
 Gebruik voor deze synthetische proeven in de aparte reviewclone:
 
 ~~~sh
@@ -267,7 +304,7 @@ python3 -BIS - <<'PY_CHECKS'
 import os, sys, unittest
 sys.path.insert(0, os.getcwd())
 import test_release07
-suite = unittest.defaultTestLoader.loadTestsFromModule(test_release07)
+suite = unittest.defaultTestLoader.loadTestsFromNames(['test_release07','test_diagnose07','test_review73'])
 raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
 PY_CHECKS
 ~~~

@@ -9,7 +9,7 @@ from pathlib import Path
 import boundary as b
 
 check = b.check
-VERSION = 'DSM07.2'
+VERSION = 'DSM07.3'
 LIMIT = 384 * 1024 * 1024
 MAX_FILES = 24000
 
