@@ -20,7 +20,7 @@ check=b.check
 ENVIRONMENTS=('.env', b.PROJECT+'/.env','engine.env')
 VENV=b.PROJECT+'/.venv'
 SPECIAL=('PAUSED','LIVE_APPLY_ENABLED')
-PROTOCOL='DSM07.1'
+PROTOCOL='DSM07.2'
 ENV_KEYS=set("""DATABASE_URL MIGRATION_DATABASE_URL ENTSOE_API_TOKEN RAW_ARCHIVE_ROOT
 LOG_LEVEL ENERGY_PRICE_VAT_RATE REGULATED_TARIFF_REGION_CODE CREG_REIMBURSEMENT_REGION_CODE
 HA_URL HA_BASE_URL HA_TOKEN MQTT_HOST MQTT_PORT MQTT_USERNAME MQTT_PASSWORD
@@ -85,35 +85,39 @@ def endpoint(value, schemes):
     return parsed
 
 
-def contracts(rows,allow_extensions=False):
+def field_contract(k,v):
     import synology as m
+    if k in ('DATABASE_URL','MIGRATION_DATABASE_URL'):
+        parsed=endpoint(v,{'postgres','postgresql','postgresql+psycopg'})
+        check(parsed.username and parsed.password and re.fullmatch(r'/[A-Za-z0-9_.-]+',parsed.path)
+              and not parsed.query,'database identity')
+    elif k in ('HA_URL','HA_BASE_URL'):
+        u=endpoint(v,{'http','https'})
+        check(not u.username and not u.password and not u.query and u.path in ('','/'),
+              'HA endpoint contract')
+    elif k=='RAW_ARCHIVE_ROOT':
+        check(v==str(m.CODE/m.ARCHIVE),'archive override')
+    elif k=='MQTT_HOST':
+        check(re.fullmatch('[A-Za-z0-9_.:-]+',v) and '..' not in v,'broker domain')
+    elif k=='MQTT_PORT':
+        check(v.isascii() and v.isdecimal() and 1<=int(v)<=65535,'broker port')
+    elif k=='LOG_LEVEL':
+        check(v in ('DEBUG','INFO','WARNING','ERROR','CRITICAL'),'logging level')
+    elif k=='ENERGY_PRICE_VAT_RATE':
+        check(re.fullmatch(r'(?:0(?:[.][0-9]+)?|1(?:[.]0+)?)',v),'tax rate')
+    elif k.endswith(('_TOKEN','_PASSWORD')):
+        check(len(v)>=8,'incomplete service credential')
+    elif k=='CHARGING_ADMIN_COLUMN_VIEWS_PATH':
+        base=m.CODE/b.STATE['admin'][0]
+        check(Path(v).parent==base and Path(v).name not in ('','.','..'),'service output redirect')
+
+
+def contracts(rows,allow_extensions=False):
     check(set(rows)==set(ENVIRONMENTS),'configuration scope')
     for section,env in rows.items():
         check(allow_extensions or set(env)<=ENV_KEYS,'independent schema required')
         for k,v in env.items():
-            if k in ('DATABASE_URL','MIGRATION_DATABASE_URL'):
-                parsed=endpoint(v,{'postgres','postgresql','postgresql+psycopg'})
-                check(parsed.username and parsed.password and re.fullmatch(r'/[A-Za-z0-9_.-]+',parsed.path)
-                      and not parsed.query,'database identity')
-            elif k in ('HA_URL','HA_BASE_URL'):
-                u=endpoint(v,{'http','https'})
-                check(not u.username and not u.password and not u.query and u.path in ('','/'),
-                      'HA endpoint contract')
-            elif k=='RAW_ARCHIVE_ROOT':
-                check(v==str(m.CODE/m.ARCHIVE),'archive override')
-            elif k=='MQTT_HOST':
-                check(re.fullmatch('[A-Za-z0-9_.:-]+',v) and '..' not in v,'broker domain')
-            elif k=='MQTT_PORT':
-                check(v.isascii() and v.isdecimal() and 1<=int(v)<=65535,'broker port')
-            elif k=='LOG_LEVEL':
-                check(v in ('DEBUG','INFO','WARNING','ERROR','CRITICAL'),'logging level')
-            elif k=='ENERGY_PRICE_VAT_RATE':
-                check(re.fullmatch(r'(?:0(?:[.][0-9]+)?|1(?:[.]0+)?)',v),'tax rate')
-            elif k.endswith(('_TOKEN','_PASSWORD')):
-                check(len(v)>=8,'incomplete service credential')
-            elif k=='CHARGING_ADMIN_COLUMN_VIEWS_PATH':
-                base=m.CODE/b.STATE['admin'][0]
-                check(Path(v).parent==base and Path(v).name not in ('','.','..'),'service output redirect')
+            field_contract(k,v)
     project=rows[ENVIRONMENTS[1]]
     check({'DATABASE_URL','RAW_ARCHIVE_ROOT','ENTSOE_API_TOKEN'}<=set(project),'application contract')
     check('HA_TOKEN' in (set(project)|set(rows['.env'])) and
@@ -291,21 +295,188 @@ def review_areas():
             print('existing_evidence',number,'REVIEW')
 
 
-def tracked_guard(plan,index):
-    # Check every job entrypoint and guard from the GitHub-pinned source receipt.
+def wrappers(index):
     import synology as m
-    import seed
     prefix=m.APP+'/'
     selected=[(k,v) for k,v in index.items() if k.startswith(
         (prefix+'scripts/',prefix+'ops/runtime/')) and k.endswith(('.sh','.py'))]
     check(12<=len(selected)<=650 and any('/ops/runtime/' in k for k,_ in selected),
           'GitHub wrapper inventory')
+    return selected
+
+
+def tracked_guard(plan,index):
+    import seed
+    selected=wrappers(index)
     base=Path(plan['previous'])
     remaining=24*1024**2
     for name,pin in selected:
         remaining-=(base/name).lstat().st_size
         check(remaining>=0 and seed.transfer(base,Path(name))==pin,'protected wrapper drift')
     print('pinned_wrapper_scope',len(selected),'full_legacy_tree=UNPROVEN')
+
+
+def report(label,probe):
+    """Emit only static labels. Never include a path, exception text or source value."""
+    try:
+        probe()
+        print(label,'PASS')
+        return True
+    except (TimeoutError,subprocess.TimeoutExpired):
+        raise
+    except (b.Hold,OSError,ValueError,TypeError,KeyError,RuntimeError,OverflowError):
+        print(label,'HOLD')
+        return False
+
+
+def ssh_detail(files,canonical):
+    directory,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
+    with os.scandir(directory) as scan:
+        extra=any(item.name!=entry.name for item in scan)
+    print('login_extra_entries',extra)
+    def login():
+        lines=[x for x in bounded(entry).decode('ascii').splitlines() if x.strip() and not x.startswith('#')]
+        print('login_records',len(lines))
+        check(len(lines)==1,'access count')
+        blob=public_blob(lines[0])
+        print('login_framing=PASS')
+        check(hashlib.sha256(blob).hexdigest()==canonical['login'],'identity drift')
+    def server():
+        data=bounded(files['identity/etc/ssh/sshd_config'][0])
+        if hashlib.sha256(data).hexdigest()!=canonical['server']:
+            normalized=data.replace(b'\r\n',b'\n')
+            print('server_difference','CRLF_ONLY' if hashlib.sha256(normalized).hexdigest()==canonical['server']
+                  else 'CONTENT_OR_FORMAT')
+            raise b.Hold('server drift')
+    report('login_policy',login)
+    report('server_policy',server)
+    public_ssh(files,canonical)
+
+
+def marker_detail(work):
+    for i,(src,_) in enumerate(c.markers(work)):
+        check(src.is_absolute() and src.resolve(strict=True)==src,'marker root')
+        totals=dict(files=0,dirs=0,unsafe=0)
+        state='ABSENT'
+        with os.scandir(src) as scan:
+            for j,item in enumerate(scan):
+                check(j<96,'sibling cap')
+                st=item.stat(follow_symlinks=False)
+                regular=stat.S_ISREG(st.st_mode) and st.st_nlink==1
+                if item.name==SPECIAL[i]:
+                    state='REGULAR' if regular and st.st_size<=1024 else 'UNSAFE'
+                elif item.name=='logs' and stat.S_ISDIR(st.st_mode):
+                    continue
+                elif regular:
+                    totals['files']+=1
+                elif stat.S_ISDIR(st.st_mode):
+                    totals['dirs']+=1
+                else:
+                    totals['unsafe']+=1
+        print(('task10_pause','task13_live')[i],state,'siblings',totals)
+    check_markers(work)
+
+
+def wrapper_detail(work,index):
+    base=Path(work['previous'])
+    counts=dict(exact=0,mode_only=0,crlf=0,content=0,unreadable=0)
+    remaining=24*1024**2
+    differences=[]
+    for number,(key,pin) in enumerate(sorted(wrappers(index)),1):
+        try:
+            path=base/key
+            size=path.lstat().st_size
+            check(size<=remaining,'size cap')
+            remaining-=size
+            data=bounded(path,size)
+            mode='X' if path.lstat().st_mode & 0o111 else 'F'
+            if hashlib.sha256(data).hexdigest()==pin[1:]:
+                result='exact' if mode==pin[0] else 'mode_only'
+            elif hashlib.sha256(data.replace(b'\r\n',b'\n')).hexdigest()==pin[1:]:
+                result='crlf'
+            else:
+                result='content'
+        except (OSError,b.Hold,RuntimeError):
+            result='unreadable'
+        counts[result]+=1
+        if result!='exact' and len(differences)<6:
+            differences.append((number,result))
+    print('wrappers',counts,'first_ordinals',differences)
+    check(counts['exact']==sum(counts.values()),'wrapper differences')
+
+
+def config_detail(files):
+    rows={key:parse_env(bounded(files[key][0]),key=='engine.env') for key in ENVIRONMENTS}
+    for i,section in enumerate(ENVIRONMENTS,1):
+        for key in sorted(rows[section]):
+            if key not in ENV_KEYS:
+                print('unknown_field',i)
+                continue
+            try:
+                field_contract(key,rows[section][key])
+            except (b.Hold,ValueError,OverflowError):
+                print('field_rule',i,key,'HOLD')
+    root,project,broker=(rows[key] for key in ENVIRONMENTS)
+    for role,required,row in [('project',('DATABASE_URL','RAW_ARCHIVE_ROOT','ENTSOE_API_TOKEN'),project),
+                              ('broker',('MQTT_HOST','MQTT_USERNAME','MQTT_PASSWORD'),broker)]:
+        for key in required:
+            if key not in row:
+                print(role,'missing',key)
+    if 'HA_TOKEN' not in set(root)|set(project) or not {'HA_URL','HA_BASE_URL'} & (set(root)|set(project)):
+        print('ha_reference_missing')
+    for key in ('MQTT_HOST','MQTT_PORT','MQTT_USERNAME','MQTT_PASSWORD'):
+        if key in project and project[key]!=broker.get(key,'1883' if key=='MQTT_PORT' else None):
+            print('broker_conflict',key)
+    for key in ('HA_URL','HA_BASE_URL','HA_TOKEN','DATABASE_URL','RAW_ARCHIVE_ROOT','ENTSOE_API_TOKEN'):
+        if key in root and key in project and root[key]!=project[key]:
+            print('worker_conflict',key)
+    contracts(rows)
+
+
+def receipt_shapes(root):
+    """Only recognize bounded receipt schemas. Never open backup payloads or accept a local pin."""
+    check(root.resolve(strict=True)==root and root.is_dir(),'receipt root')
+    counts=dict(envelope=0,engine_metadata=0,sidecar=0,unknown=0)
+    with os.scandir(root) as scan:
+        for n,item in enumerate(scan):
+            check(n<96,'receipt cap')
+            if not item.is_file(follow_symlinks=False):
+                continue
+            if item.name.endswith(('.sha256','.sig')):
+                counts['sidecar']+=1
+            elif item.name.endswith(('.receipt','.proof','.json')):
+                try:
+                    doc=json.loads(bounded(Path(item.path),65536),object_pairs_hook=b.unique)
+                    if isinstance(doc,list) and len(doc)==1:
+                        doc=doc[0]
+                    check(isinstance(doc,dict),'receipt shape')
+                    if {'version','baseline','files'}<=doc.keys() and isinstance(doc['files'],dict):
+                        counts['envelope']+=1
+                    elif {'Config','HostConfig','Mounts'}<=doc.keys():
+                        counts['engine_metadata']+=1
+                    else:
+                        counts['unknown']+=1
+                except (ValueError,OSError,b.Hold,RuntimeError):
+                    counts['unknown']+=1
+    print('area_2_shapes',counts,'authority=UNVERIFIED')
+
+
+def diagnose(index,canonical):
+    import synology as m
+    check(os.geteuid()==0,'owner session only')
+    print(PROTOCOL,'DIAGNOSTIC_ONLY',flush=True)
+    work,row=read_plan()
+    files=c.sources(work)
+    status=[report('receipt_schema',lambda:receipt_shapes(m.TREE.parent/'docker/devcontainer-build/rollback')),
+            report('ssh_source',lambda:ssh_detail(files,canonical)),
+            report('markers',lambda:marker_detail(work)),
+            report('github_wrappers',lambda:wrapper_detail(work,index)),
+            report('config_contract',lambda:config_detail(files)),
+            report('python_metadata_only',lambda:rt.inventory(files[VENV][0],index,detail=True))]
+    final=m.inspect(m.SERVICES['executor'])
+    check((row['id'],row['pid'],row['mounts'])==(final['id'],final['pid'],final['mounts']),'executor drift')
+    print('READ_ONLY_DIAGNOSIS_COMPLETE','holds',status.count(False),'RELEASE_HOLD')
+    check(all(status),'per-source review required')
 
 
 def evidence(index,canonical):

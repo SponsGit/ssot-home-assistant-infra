@@ -1,6 +1,6 @@
-# RELEASE-07 • DSM07.1 • eerste uitvoerbare fase
+# RELEASE-07 • DSM07.2 • gerichte opvolging van de NAS-meting
 
-**Alleen de controle `evidence` is nu aan de orde. Productie en RELEASE blijven op HOLD.**
+**Alleen de controle `diagnose` is nu aan de orde. Productie en RELEASE blijven op HOLD.**
 Gebruik één rechtstreekse DSM-SSH-sessie met de vertrouwde serveridentiteit.
 Sluit de ontwikkelsessie pas wanneer dit voor een latere wissel is afgesproken.
 Deze kaart vervangt de invoerprocedure van M6.2. De maatregelen voor Git,
@@ -8,9 +8,9 @@ schrijvers, gekoppelde bronnen, locks, logging en terugkeer blijven gelden.
 
 | Levering | Waarde |
 |---|---|
-| Privépakket | `dsm07-01-b0d63397.py` in het bestaande ontwikkelhome |
-| Lengte | 235096 bytes |
-| Pakket-SHA-256 | `f6a81dfee4e896cea77dd5119799fe47ab91b28e7613313d272560b1d2af9cce` |
+| Privépakket | `dsm07-02-b0d63397.py` in het bestaande ontwikkelhome |
+| Lengte | 238164 bytes |
+| Pakket-SHA-256 | `14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec` |
 | [GitHub-productbaseline](https://github.com/SponsGit/ssot-home-assistant/blob/b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f) | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
 | [GitHub-infrastructuurbron](https://github.com/SponsGit/ssot-home-assistant-infra/tree/524b09e2473503c5ba7a40ac2b554c35e76bc0a6) | `524b09e2473503c5ba7a40ac2b554c35e76bc0a6` |
 | Canonieke bronlijst | 2351 paden, bewaard uit de geverifieerde onafhankelijke bronoverdracht |
@@ -27,7 +27,7 @@ een applicatie, voert de oude Python-omgeving niet uit en roept geen
 SSH-sleutelprogramma aan. Laat de bestaande rechten en markers staan.
 
 ~~~sh
-sudo /bin/sh -eu -s -- evidence <<'DSM_EVIDENCE_ONLY'
+sudo /bin/sh -eu -s -- diagnose <<'DSM_DIAGNOSTIC_ONLY'
 set -eu
 PATH=/usr/local/bin:/usr/bin:/bin
 export PATH
@@ -40,24 +40,51 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=235096:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=238164:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="f6a81dfee4e896cea77dd5119799fe47ab91b28e7613313d272560b1d2af9cce":
+if hashlib.sha256(data).hexdigest()!="14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-01-b0d63397.py" "$@"
-DSM_EVIDENCE_ONLY
+' "$H/dsm07-02-b0d63397.py" "$@"
+DSM_DIAGNOSTIC_ONLY
 ~~~
 
 Deel alleen de geaggregeerde statusregels uit de kit. Sla traceback,
 terminalgeschiedenis, schermopnamen en opdrachtregels met private invoer over.
-`READ_ONLY_EVIDENCE_COMPLETE` betekent dat de inventaris klaar is.
+`READ_ONLY_DIAGNOSIS_COMPLETE` betekent dat de inventaris klaar is.
 `RELEASE_HOLD` blijft de uitkomst, ook wanneer alle metingen slagen.
 Een groeps-HOLD of `PRIOR_OR_INDEPENDENT_REBUILD` vraagt afhandeling van
 die bron. Een ontbrekend volledig bestand verplicht niemand alle private
 invoer opnieuw te verzamelen.
+
+## Opvolging van de vier groepsblokkades uit DSM07.1
+
+De referentie en de drie letterlijke invoercontroles slaagden. De laatste
+controle vond zes mogelijke bewijsstukken in gebied 2. De vervolgopdracht
+telt uitsluitend vormen van kleine controledocumenten, maximaal 64 KiB
+per bestand en 96 vermeldingen. Een overeenkomstig formaat blijft
+ongeverifieerd. Archieven worden nooit uitgepakt.
+
+- SSH toont de logincontrole en servercontrole apart. Extra toegang en een
+  afwijkende regelafsluiting blijven blokkeren. De drie hostidentiteiten en
+  de integratiesleutel vereisen nog onafhankelijk bewijs.
+- Taken 10 en 13 tonen de markerstatus en tellen overige objecttypen naast
+  de logmap. Laat alle bestanden staan. De bestaande strikte controle beslist.
+- De scriptnummers zijn 1-gebaseerd in de gesorteerde, gepinde selectie.
+  Vergelijk de inhoud, uitvoerrechten, CRLF en onleesbare objecten afzonderlijk.
+  Alleen een exacte match voldoet.
+- Invoer 1, 2 en 3 zijn de hoofdconfiguratie, projectconfiguratie en
+  brokerconfiguratie. Alleen bekende regelnamen en conflictcodes verschijnen.
+  Een geldige vorm bewijst de identiteit van een dienst onvoldoende.
+- De diagnose geeft uitsluitend pakketnamen uit het beoordeelde lockbestand.
+  Zes versieverschillen en acht extra distributies vereisen een onafhankelijk
+  opgebouwd runtimebewijs of een volledige oudere vertrouwde referentie.
+  De bestaande omgeving wordt nergens gestart. De inventaris is partieel.
+
+De actie schrijft geen goedkeuring. Gebruik geen volgende fase zolang
+deze bevindingen openstaan. Bij een afwijking is exit 2 met RELEASE_HOLD verwacht.
 
 ## Bewijs per bron
 
@@ -181,14 +208,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=235096:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=238164:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="f6a81dfee4e896cea77dd5119799fe47ab91b28e7613313d272560b1d2af9cce":
+if hashlib.sha256(data).hexdigest()!="14c8aa32327ae255c6ad07589782180a9dbfba65adabcdb3f83bdb2f8a1a30ec":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-01-b0d63397.py" "$@"
+' "$H/dsm07-02-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~
@@ -231,6 +258,7 @@ omschakeling en terugkeer zijn afzonderlijk. Dit dossier verleent geen daarvan.
 De gerichte offlinecontroles toetsen vervanging, ontbrekende bronnen, afwijkende
 eigenaarinvoer, markerdrift, SSH-verwisseling, padinjectie, wijzigingen tijdens
 beoordeling, de gekoppelde kit en het afzonderlijke alleen-lezen toegangspunt.
+De 39 geslaagde controles omvatten acht nieuwe diagnosetests.
 Gebruik voor deze synthetische proeven in de aparte reviewclone:
 
 ~~~sh

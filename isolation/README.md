@@ -1,9 +1,9 @@
 # DSM Git isolation • select the actual release
 
 **[RELEASE-07 • per-source identity and first owner action](RELEASE_07.md)** is
-the current operator entrypoint. DSM07.1 keeps the original rights fence,
+the current operator entrypoint. DSM07.2 keeps the original rights fence,
 image rehearsal and host evidence from [RELEASE-06](RELEASE_06.md).
-Only the bounded, read-only evidence command is in scope. All private
+Only the bounded, read-only diagnose command is in scope. All private
 approvals and lifecycle operations stay on HOLD. Do not mix package versions.
 
 

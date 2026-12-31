@@ -307,7 +307,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM07.1 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM07.2 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -938,9 +938,10 @@ RELEASE_INPUTS={}
 def dispatch(argv,index):
     global RELEASE_INPUTS
     RELEASE_INPUTS=index
-    if argv==['evidence']:
+    if argv in (['evidence'],['diagnose']):
         check(sys.version_info>=(3,8) and ENGINE and os.path.exists('/proc/self/status'),'read-only DSM interpreter or engine')
-        ev.evidence(index,ev.GITHUB)
+        action=ev.diagnose if argv==["diagnose"] else ev.evidence
+        action(index,ev.GITHUB)
         return
     if argv==['certify','--approve','certify']:
         ev.certify(index,ev.GITHUB)
@@ -998,7 +999,7 @@ def main(argv,index):
     def timeout(*_):
         raise Hold('time budget')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(120 if argv==['evidence'] else 1200 if argv[:1]==['certify'] else 60 if argv==['probe'] else 300)
+    signal.alarm(120 if argv in (['evidence'],['diagnose']) else 1200 if argv[:1]==['certify'] else 60 if argv==['probe'] else 300)
     try:
         dispatch(argv,index)
         return 0

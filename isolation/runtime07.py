@@ -139,7 +139,7 @@ def rebuild(wheels,seed,dest,index):
     return c.snapshot(dest,purpose='venv')
 
 
-def inventory(folder,index):
+def inventory(folder,index,detail=False):
     """Names and counts only. Unverified metadata never authenticates installed code."""
     import synology as m
     import seed
@@ -190,6 +190,10 @@ def inventory(folder,index):
     print('python_lock packages',len(required),'missing',len(required.keys()-seen.keys()),
           'different',sum(seen[k]!=required[k] for k in seen),
           'other',unknown,'trust=REVIEW')
+    if detail:
+        for name in sorted(required):
+            if name not in seen or seen[name]!=required[name]:
+                print('lock_rule',name,'MISSING' if name not in seen else 'VERSION_DIFF')
     check(len(required)==len(LOCK),'ambiguous package lock')
     return set(seen)==set(required) and all(seen[n]==v for n,v in required.items())
 
