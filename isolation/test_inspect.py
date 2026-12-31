@@ -202,3 +202,57 @@ class DsmSources(unittest.TestCase):
                 m.physical(path,label='checkout')
         with self.assertRaisesRegex(m.Hold,'^checkout parent alias$'):
             m.physical(alias/'child',label='checkout')
+
+
+class DsmAuthorization(unittest.TestCase):
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.folder=self.root/b.SSH_AUTH.lstrip('/')
+        self.folder.mkdir(parents=True)
+        self.folder.chmod(0o755)
+        self.child=self.folder/'dev'
+        self.child.write_bytes(b'fixture')
+        self.child.chmod(0o600)
+
+    def test_metadata_only_and_mount_identity(self):
+        mounts={str(m.CODE):(str(self.root),True),m.HOME:(str(self.root),True),
+                b.SSH_AUTH:(str(self.folder),True)}
+        for dst in ('/etc/ssh/sshd_config','/etc/ssh/ssh_host_ed25519_key','/run/secrets/ha_root_ed25519'):
+            mounts[dst]=(str(self.child),False)
+        self.root.chmod(0o755)
+        (self.root/'dev').write_bytes(b'fixture')
+        (self.root/'dev').chmod(0o600)
+        with patch.object(m,'mapped',return_value=self.root),patch('pathlib.Path.open',side_effect=AssertionError):
+            m.private_mounts('executor',dict(pid=1,mounts=mounts))
+            mounts[b.SSH_AUTH]=(str(self.root),True)
+            with self.assertRaisesRegex(b.Hold,'mount drift'):
+                m.private_mounts('executor',dict(pid=1,mounts=mounts))
+
+    def test_wrong_modes(self):
+        for path,mode in ((self.folder,0o777),(self.child,0o644)):
+            original=path.stat().st_mode & 0o777
+            path.chmod(mode)
+            with self.assertRaisesRegex(b.Hold,'mode'):
+                b.authorization(self.folder)
+            path.chmod(original)
+
+    def test_missing_and_linked_user_file(self):
+        import os
+        moved=self.child.rename(self.root/'fixture')
+        with self.assertRaisesRegex(b.Hold,'metadata unavailable'):
+            b.authorization(self.folder)
+        self.child.symlink_to(moved)
+        with self.assertRaisesRegex(b.Hold,'user file'):
+            b.authorization(self.folder)
+        self.root.chmod(0o755)
+        os.link(moved,self.root/'dev')
+        with self.assertRaisesRegex(b.Hold,'user file'):
+            b.authorization(self.root)
+
+    def test_file_as_directory(self):
+        with self.assertRaisesRegex(b.Hold,'authorization directory'):
+            b.authorization(self.child)

@@ -225,6 +225,28 @@ def profile(plan, role, row, old):
     check(actual == expected, 'mount drift')
 
 
+SSH_AUTH = '/etc/ssh/authorized_keys'
+
+
+def authorization(source):
+    # DEVCONTAINER_LIFECYCLE.md: AuthorizedKeysFile uses a per-user child.
+    # Inspect only the two known entries. Never enumerate or open keys.
+    directory=Path(source)
+    entry=directory/'dev'
+    try:
+        folder=directory.lstat()
+        check(stat.S_ISDIR(folder.st_mode) and directory.resolve(strict=True)==directory,
+              'SSH authorization directory')
+        check(stat.S_IMODE(folder.st_mode)==0o755,'SSH authorization directory mode')
+        key=entry.lstat()
+        check(stat.S_ISREG(key.st_mode) and key.st_nlink==1 and key.st_size>0,
+              'SSH authorization user file')
+        check(stat.S_IMODE(key.st_mode)==0o600,'SSH authorization user mode')
+    except OSError:
+        raise Hold('SSH authorization metadata unavailable') from None
+    return directory,entry
+
+
 def paths(plan, role):
     root = absolute(plan['release'])
     for target,(source,writable) in layout(plan,role).items():
@@ -246,6 +268,8 @@ def paths(plan, role):
             for key in ('commondir','objects/info/alternates','objects/info/http-alternates',
                         'index.lock','HEAD.lock','packed-refs.lock','MERGE_HEAD'):
                 check(not os.path.lexists(p/'.git'/key),'shared or busy metadata')
+        if target==SSH_AUTH:
+            authorization(p)
         if target.endswith('/.env'):
             check(p.is_file() and p.stat().st_nlink==1, 'private configuration')
             continue

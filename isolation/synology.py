@@ -259,8 +259,13 @@ def private_mounts(role,row):
                 label='private input'
             elif target.endswith('sshd_config'):
                 label='SSH config'
-            elif target.endswith('authorized_keys'):
-                label='SSH authorization'
+            elif target==b.SSH_AUTH:
+                directory,entry=b.authorization(src)
+                mounted=mapped(row['pid'])/target.lstrip('/')
+                check(os.path.samestat(directory.stat(),mounted.lstat()) and
+                      os.path.samestat(entry.stat(),(mounted/entry.name).lstat()),
+                      'SSH authorization mount drift')
+                continue
             else:
                 label='SSH public identity' if target.endswith('.pub') else 'SSH host identity'
             physical(src,target==HOME,label)
@@ -300,7 +305,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05-M3 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM05-M4 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -323,6 +328,8 @@ def report():
             prior=shared_checkout(role,row,prior)
             print(role,'checkout_source=PASS')
             private_mounts(role,row)
+            if role=='executor':
+                print('SSH authorization directory=PASS user_file=PASS mount=PASS')
             fs=mapped(row['pid'])
             if role=='executor':
                 probe_executor(row['pid'])
@@ -533,6 +540,9 @@ def mounts_ready(plan,role):
     prev=physical(plan['previous'])
     for dest,(src,rw) in bindings(plan,role).items():
         source=Path(src)
+        if dest==b.SSH_AUTH:
+            check(not rw,'writable SSH authorization')
+            b.authorization(source)
         check(source.resolve(strict=True)==source and not source.is_symlink(), 'changed bind source')
         check(not any(source.samefile(root/q) for q in ('.git','.git/objects','.git/refs',APP+'/src',APP+'/scripts')),
               'Git or code alias')
