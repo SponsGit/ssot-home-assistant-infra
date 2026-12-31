@@ -6,6 +6,42 @@ en [werkpunt #226](https://github.com/SponsGit/ssot-home-assistant/issues/226). 
 zijn bestemd voor een afzonderlijk goedgekeurd venster. Een technisch geslaagde
 proef verleent geen toestemming voor een volgende fase.
 
+## Actuele beslissing na M5 en de DSM-rechtenmeting
+
+**HOLD vóór stage en omschakeling.** De uitvoerkaarten verderop beschrijven
+de beoogde procedure. Het M5-pakket is bruikbaar voor de afgeronde
+metadatacontrole. Gebruik de muterende fasen pas na correctie en review.
+
+De eigenaar bevestigde READ_ONLY_COMPLETE en de bestaande productiepin.
+De proef met alleen de ontwikkel-UID en primaire groep toonde schrijfrecht
+op beide configuratiebestanden en schrijf- en zoekrecht op hun bovenliggende
+mappen, de oude checkout, diens bovenliggende map en de vier taakmappen.
+De bovenliggende map van het nieuwe doel gaf voor die groepsset geen
+schrijf- en zoekrecht. Andere groepen en toekomstige overerving blijven
+onbeoordeeld. De proef meet toegang. Historische wijzigingen zijn hiermee niet vast te stellen.
+
+### Vereiste aanpassing van de koppelingen
+
+- Houd de nieuwe checkout, Git en de bestaande guard op de vastgelegde SHA.
+  Gebruik een door de releasebeheerder beheerde bron buiten de oude
+  schrijfbare boom voor beide configuratiebestanden en de virtuele omgeving.
+  Laat de eigenaar de configuratie tegen een vertrouwde bron verifiëren.
+  Gebruik een gecontroleerde omgeving met dezelfde interpreter, afhankelijkheden
+  en interne paden. Neem uitvoerbare bestanden uit de oude boom pas over
+  nadat hun herkomst is geverifieerd.
+- Inventariseer ook de overblijvende bronkoppelingen uit bindings. Bescherm
+  markers, historie, beheergegevens en normalisatorstatus tegen vervanging
+  via de oude boom. Behoud de vastgelegde schrijvers, locks en herstelbronnen.
+  De vier nieuwe taakmappen hebben al eigen bronnen in het ontwerp.
+- Controleer vóór kandidaatcreatie en opnieuw vóór de wissel wie bestanden
+  kan wijzigen of via bovenliggende mappen kan vervangen. Neem de echte
+  aanvullende groepen, DSM-ACL’s en alternatieve hostkoppelingen mee.
+  Bij een gedeeld schrijfpad of onbekende bevoegdheid volgt HOLD.
+  Een alleen-lezen Docker-bind beperkt uitsluitend de containerzijde.
+- Laat de bestaande rechten en gegevens intact. De activiteitsmeting geldt
+  alleen voor het meetmoment. Voer de bestaande controles rond de overdracht
+  van de actieve maand en direct vóór de stop uit in het goedgekeurde venster.
+
 ## Onderhoudsversie 05.5
 
 M4 bevestigde de drie bronmappen, SSH-koppeling, invoermetadata en bestaande

@@ -39,13 +39,14 @@ herstel van de omschakeling volstaan het lokale serviceprofiel, de
 oorspronkelijke ID's en bronkoppelingen, het actuele maandbewijs en de
 overdrachtsbewijzen. De historische archivering heeft een eigen planning.
 
-De proef van effectieve DSM-rechten op de nog aan te maken paden en de
-liveacceptatie per dienst blijven open. Geen goedkeuring voor hostmutaties
-of een functionele update. Alleen de releasebeheerder maakt in een apart
-venster een zelfstandig gepinde productiebron. De basismap en Git blijven
-alleen-lezen voor consumenten, ook na een herstart. Tijdelijke bestandsnamen,
-locks en atomair vervangen van configuratie blijven gebonden aan de
-bewezen dienstpaden.
+De M5-hostmeting bevestigt dat de ontwikkelidentiteit beide configuratiebronnen
+kan schrijven en de bovenliggende mappen kan wijzigen. **HOLD vóór stage en
+omschakeling.** De afscherming omvat ook de fysieke bronnen van koppelingen,
+inclusief de uitvoerbare Python-omgeving. Zie de [resterende broncontroles](isolation/RELEASE_05.md#vereiste-aanpassing-van-de-koppelingen).
+De effectieve DSM-rechten op nieuwe paden en de liveacceptatie per dienst
+blijven open. Alleen de releasebeheerder mag de onafhankelijke productiebron
+en de Git-referenties wijzigen. Behoud het bestaande contract voor tijdelijke
+bestanden, locks en atomair vervangen van configuratie.
 
 ## Versiebeheer en bevoegdheden
 
