@@ -61,7 +61,7 @@ def response_error(operation,reply):
 
 def engine(*args):
     check(ENGINE and all(isinstance(s,str) for s in args),'engine unavailable')
-    check(args[0] in ('inspect','image','network','create','start','stop','rename','update','exec','top'),
+    check(args[0] in ('inspect','image','network','create','start','stop','rename','update','exec'),
           'unknown action')
     if args[0]=='create':
         check('--name' in args and '--restart=no' in args, 'unfenced creation')
@@ -305,7 +305,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05-M4 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM05-M5 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -403,7 +403,8 @@ def report():
     summary=data['executor']
     home=Path(summary['mounts'][HOME][0])
     check(nonalias(prior,home) and b.nonoverlap(prior,TREE) and b.nonoverlap(home,TREE),'source overlap')
-    print('admin_health=PASS port_contract=PASS', 'idle_sample',quiet(summary,prior))
+    print('admin_health=PASS port_contract=PASS',flush=True)
+    print('idle_sample',quiet(summary,prior))
     print('passive_links_pg_mqtt_ha_or_tls_ssh',connections(summary['pid']))
     check(all(x['network_id'] for x in data.values()), 'missing network endpoint')
     print('passive_broker_links',connections(data[b.ROLES[2]]['pid'])[1])
@@ -628,6 +629,36 @@ def connections(pid):
     return counts
 
 
+def process_sample(pid):
+    # Read only comm in the running executor's own procfs. DSM may reject
+    # docker top with ps flags. Never fall back to unfiltered process arguments.
+    proc=mapped(pid)/'proc'
+    namespace=Path('/proc')/str(pid)/'ns/pid'
+    try:
+        identity=namespace.stat()
+        check(not os.path.samestat(identity,Path('/proc/self/ns/pid').stat()),
+              'shared host PID namespace')
+        check(os.path.samestat(identity,(proc/'1/ns/pid').stat()),'executor proc scope')
+        seen_init=False
+        busy=False
+        for number,node in enumerate(proc.iterdir()):
+            check(number<1024,'process metadata limit')
+            if not node.name.isdecimal():
+                continue
+            seen_init |= node.name=='1'
+            with (node/'comm').open('rb') as stream:
+                raw=stream.read(32)
+            check(1<len(raw)<32 and raw.endswith(b'\n') and raw.count(b'\n')==1,
+                  'process name framing')
+            if raw.strip().startswith((b'python',b'bash',b'git',b'flock',b'sh',b'run_')):
+                busy=True
+        check(seen_init and os.path.samestat(identity,namespace.stat()) and
+              os.path.samestat(identity,(proc/'1/ns/pid').stat()),'executor process drift')
+        return not busy
+    except OSError as err:
+        raise Hold('process metadata '+errno.errorcode.get(err.errno,'unavailable')) from None
+
+
 def quiet(service,prior):
     # A quiet sample is instantaneous. No lock is acquired and no task is invoked.
     fs=mapped(service['pid'])
@@ -643,9 +674,7 @@ def quiet(service,prior):
             for i,line in enumerate(rows):
                 if i>2048 or key in line.split():
                     return False
-    # Compare process names only. Avoid reading arguments or remote workspaces.
-    commands=engine('top',service['id'],'-eo','comm').splitlines()[1:]
-    return not any(x.strip().startswith(('python','bash','git','flock','sh','run_')) for x in commands)
+    return process_sample(service['pid'])
 
 
 def save(path,data):

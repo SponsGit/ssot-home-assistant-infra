@@ -256,3 +256,58 @@ class DsmAuthorization(unittest.TestCase):
     def test_file_as_directory(self):
         with self.assertRaisesRegex(b.Hold,'authorization directory'):
             b.authorization(self.child)
+
+
+class ExecutorProcessSample(unittest.TestCase):
+    def setUp(self):
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.proc=self.root/'proc'
+        self.ns=self.root/'42/ns/pid'
+        self.ns.parent.mkdir(parents=True)
+        self.ns.touch()
+        (self.proc/'1/ns').mkdir(parents=True)
+        os.link(self.ns,self.proc/'1/ns/pid')
+        (self.proc/'1/comm').write_bytes(b'sshd\n')
+        (self.root/'host').touch()
+
+    def sample(self,host='host'):
+        from pathlib import Path
+        def redirect(path):
+            return self.root if path=='/proc' else self.root/host
+        with patch.object(m,'mapped',return_value=self.root),patch.object(m,'Path',side_effect=redirect), \
+                patch.object(m,'engine',side_effect=AssertionError):
+            return m.process_sample(42)
+
+    def test_idle_then_writer(self):
+        self.assertTrue(self.sample())
+        (self.proc/'7').mkdir()
+        (self.proc/'7/comm').write_bytes(b'python3.12\n')
+        self.assertFalse(self.sample())
+
+    def test_host_or_other_namespace_stops(self):
+        with self.assertRaisesRegex(b.Hold,'shared host'):
+            self.sample('42/ns/pid')
+        self.ns.rename(self.root/'old')
+        self.ns.touch()
+        with self.assertRaisesRegex(b.Hold,'proc scope'):
+            self.sample()
+
+    def test_incomplete_sample_stops_without_payload(self):
+        (self.proc/'1/comm').write_bytes(b'private\nextra\n')
+        with self.assertRaisesRegex(b.Hold,'^process name framing$'):
+            self.sample()
+        (self.proc/'1/comm').write_bytes(b'sshd\n')
+        (self.proc/'7').mkdir()
+        with self.assertRaisesRegex(b.Hold,'^process metadata ENOENT$'):
+            self.sample()
+
+    def test_limit_is_fail_closed(self):
+        from pathlib import Path
+        with patch.object(Path,'iterdir',return_value=iter([self.proc/'net']*1025)):
+            with self.assertRaisesRegex(b.Hold,'metadata limit'):
+                self.sample()

@@ -6,16 +6,20 @@ en [werkpunt #226](https://github.com/SponsGit/ssot-home-assistant/issues/226). 
 zijn bestemd voor een afzonderlijk goedgekeurd venster. Een technisch geslaagde
 proef verleent geen toestemming voor een volgende fase.
 
-## Onderhoudsversie 05.4
+## Onderhoudsversie 05.5
 
-M3 bevestigde dezelfde checkout voor alle drie de diensten. De executor
-stopte op een onjuiste bestandseis. Het [SSH-contract](../DEVCONTAINER_LIFECYCLE.md#authorizedkeys-contract)
-vereist een directory (0755) met een regulier, niet-leeg gebruikersbestand
-(0600). M4 controleert beide via metadata en vergelijkt de twee objecten
-met de bestaande koppeling in de actieve executor. De probe leest geen
-sleutelinhoud. De nieuwe koppeling blijft alleen-lezen. Bij HOLD geen
-rechten, sleutels of koppelingen wijzigen. De teller van twaalf eerdere
-herstarts bij de normalisator geeft op zichzelf geen tijdstip of oorzaak.
+M4 bevestigde de drie bronmappen, SSH-koppeling, invoermetadata en bestaande
+productiecommit. Docker wees de procesopvraag met extra ps-opties af. De
+reden blijft onbekend. M5 gebruikt voor de bestaande activiteitscontrole de
+procfs van de executor. De controle vergelijkt de PID-naamruimte van de
+executor met die van PID 1 in die procfs en sluit de hostnaamruimte uit.
+Ze leest alleen procesnamen (comm), met maximaal 1024 directory-items
+en maximaal 32 bytes per naam. Bij onvolledige informatie volgt HOLD.
+
+Een negatieve idle_sample betekent dat een lock of mogelijk actieve taak
+is waargenomen. Ook een positieve steekproef geldt alleen op dat moment.
+Bekijk de gemelde ruime toegangsrechten en DSM-ACL’s vóór de omschakeling.
+De bestaande SSH-controle volgt het [directorycontract](../DEVCONTAINER_LIFECYCLE.md#authorizedkeys-contract).
 
 ## Nu • één begrensde alleen-lezen controle
 
@@ -27,7 +31,7 @@ Hun latere archivering heeft een eigen opdracht. Dit pakket inventariseert
 of exporteert die contexten niet.
 
 De aparte overdrachtsclone **ssot-release05-source-b0d63397** en het privébestand
-**dsm05-04-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
+**dsm05-05-b0d63397.py** staan naast elkaar in het bestaande ontwikkelhome.
 De overdrachtsclone heeft eigen refs, objecten, index en werkmap. Open die
 map tijdens deze overdracht niet in een editor. Reguliere ontwikkeling gaat
 verder in de eigen onafhankelijke lane-clones.
@@ -35,8 +39,8 @@ verder in de eigen onafhankelijke lane-clones.
 | Kenmerk | Vastgelegde waarde |
 |---|---|
 | Product, HEAD, lokale origin/main en GitHub-baseline bij voorbereiding | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
-| Privépakket | 201129 bytes |
-| SHA-256 van het daadwerkelijk afgeleverde pakket | `5fb1e8812f3d4f50cd607f0e0a53e976375ce8be41bbec1109158dcc15316840` |
+| Privépakket | 201617 bytes |
+| SHA-256 van het daadwerkelijk afgeleverde pakket | `361050fe9a71d423d20a71dba5dac0dffc5b5a21eb6543d3dd923811b59fc03c` |
 | Nieuwe hostbestemming | `/volume1/ssot-release-05` |
 | Interpreter | DSM Python 3.8+ met de standaardbibliotheek |
 | Servicecode | huidige image-ID’s, gepinde Git-baseline, bestaande guard |
@@ -68,14 +72,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=201129:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=201617:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="5fb1e8812f3d4f50cd607f0e0a53e976375ce8be41bbec1109158dcc15316840":
+if hashlib.sha256(data).hexdigest()!="361050fe9a71d423d20a71dba5dac0dffc5b5a21eb6543d3dd923811b59fc03c":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-04-b0d63397.py" "$@"
+' "$H/dsm05-05-b0d63397.py" "$@"
 DSM_READ_ONLY
 ~~~
 
@@ -147,14 +151,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=201129:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=201617:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="5fb1e8812f3d4f50cd607f0e0a53e976375ce8be41bbec1109158dcc15316840":
+if hashlib.sha256(data).hexdigest()!="361050fe9a71d423d20a71dba5dac0dffc5b5a21eb6543d3dd923811b59fc03c":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-04-b0d63397.py" "$@"
+' "$H/dsm05-05-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~
