@@ -28,25 +28,29 @@ Bewaar de originele contexten en alle lokale gegevens. Geen werkboom,
 registratie, stash, gestopte container of origineel volume opruimen.
 
 
-## RELEASE-05 • technische overdracht op de bestaande SHA
+## RELEASE-06 • technische overdracht op de bestaande SHA
 
 De eigenaar heeft het alleen-lezen gedrag en de toegestane schrijfrechten
 met de bestaande drie images op de echte NAS aangetoond. CONTROL accepteerde
 ook de 17 eerdere tests. De resterende invoer hoort bij het
-[Synology-draaiboek](isolation/RELEASE_05.md). Containers, eerdere checkout,
+[Synology-draaiboek](isolation/RELEASE_06.md). Containers, eerdere checkout,
 oude werkbomen en alle vijf inactieve contexten blijven beschikbaar. Voor
 herstel van de omschakeling volstaan het lokale serviceprofiel, de
 oorspronkelijke ID's en bronkoppelingen, het actuele maandbewijs en de
 overdrachtsbewijzen. De historische archivering heeft een eigen planning.
 
-De M5-hostmeting bevestigt dat de ontwikkelidentiteit beide configuratiebronnen
-kan schrijven en de bovenliggende mappen kan wijzigen. **HOLD vóór stage en
-omschakeling.** De afscherming omvat ook de fysieke bronnen van koppelingen,
-inclusief de uitvoerbare Python-omgeving. Zie de [resterende broncontroles](isolation/RELEASE_05.md#vereiste-aanpassing-van-de-koppelingen).
-De effectieve DSM-rechten op nieuwe paden en de liveacceptatie per dienst
-blijven open. Alleen de releasebeheerder mag de onafhankelijke productiebron
-en de Git-referenties wijzigen. Behoud het bestaande contract voor tijdelijke
-bestanden, locks en atomair vervangen van configuratie.
+De effectieve DSM-meting bevestigde dat de ontwikkelidentiteit beide
+configuraties en bovenliggende mappen kon schrijven. RELEASE-06 koppelt
+private kopieën na onafhankelijke goedkeuring, inclusief de volledige venv.
+De bestaande SSH-home blijft het enige ontwikkelpad. Git, code, identiteit,
+bedrijfsmarkers en historie krijgen afgeschermde bronnen. Elk schrijfgebied
+heeft één rol. Een andere hostkoppeling of een afwijkend bovenliggend pad
+stopt de overdracht. Bij onduidelijke staat of concurrerende schrijvers
+blijven beide versies beschikbaar voor herstel.
+
+**HOLD op hostuitvoering.** Controleer de [eigenaarskaart](isolation/RELEASE_06.md)
+voor de nieuwe fasecommando’s en grenzen. De hostacceptatie na de aanpassing
+staat open. De bestaande releaseguard en bedrijfsbaseline blijven leidend.
 
 ## Versiebeheer en bevoegdheden
 

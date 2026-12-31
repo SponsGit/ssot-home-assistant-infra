@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import boundary as b
+import custody as c
 
 BASE = 'b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f'
 ORIGIN = 'https://github.com/SponsGit/ssot-home-assistant.git'
@@ -26,7 +27,7 @@ ENVFILE = Path('/volume1/docker/bmw-cardata-normalizer/.env')
 CODE = Path(b.ROOT)
 APP = b.PROJECT
 HOME = '/home/dev'
-TREE = Path('/volume1/ssot-release-05')
+TREE = Path('/volume1/ssot-release-06')
 LIVE = TREE/'state'
 WRITER_HOME = TREE/'writer'
 CHECKOUT = WRITER_HOME/'production'
@@ -61,7 +62,7 @@ def response_error(operation,reply):
 
 def engine(*args):
     check(ENGINE and all(isinstance(s,str) for s in args),'engine unavailable')
-    check(args[0] in ('inspect','image','network','create','start','stop','rename','update','exec'),
+    check(args[0] in ('inspect','image','ps','network','create','start','stop','rename','update','exec'),
           'unknown action')
     if args[0]=='create':
         check('--name' in args and '--restart=no' in args, 'unfenced creation')
@@ -305,7 +306,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05-M5 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM06.2 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -411,7 +412,13 @@ def report():
     print('package_mode','new' if not os.path.lexists(TREE) else 'previously_staged')
     print('metadata_complete=yes live_application_acceptance=pending')
     check(not os.path.lexists(TREE),'target occupied')
-    check(shutil.disk_usage(TREE.parent).free>=512*1024**2,'space')
+    check(shutil.disk_usage(TREE.parent).free>=3072*1024**2,'space')
+    c.anchor(TREE.parent,private=False)
+    c.assert_area()
+    c.audit_engine({})
+    sample={'previous':str(prior),'roles':{'executor':{'base':public_contract(summary)}}}
+    c.check_inputs(sample,metadata_only=True)
+    print('reference_inventory=PASS bind_inventory=PASS')
     print('READ_ONLY_COMPLETE')
 
 
@@ -434,30 +441,31 @@ def periods(prev):
 
 
 def bindings(plan,role):
-    # Existing role paths only. Writable runtime never comes from the staged Git tree.
-    prev=Path(plan['previous'])
     result={str(CODE):(str(CHECKOUT),False)}
-    def bind(sub,rw=False,source=None):
-        result[str(CODE/sub)]=(str(source if source else prev/sub),rw)
+
+    def bind(sub,source,rw=False):
+        result[str(CODE/sub)]=(str(source),rw)
+
     for sub in ('.env',APP+'/.env',APP+'/.venv'):
-        bind(sub)
+        bind(sub,c.private(TREE,sub))
     if role=='executor':
-        for k,(src,_) in plan['roles'][role]['base']['mounts'].items():
-            if k!=str(CODE):
-                result[k]=(src,k==HOME)
-        for flag in ('energy_registration','live_charging_registration'):
-            bind('runtime-data/'+flag)
-        for sub in b.STATE[role]:
-            bind(sub,True,LIVE/sub)
-        bind(ARCHIVE)
-        bind(MARKET,True,LIVE/MARKET)
+        for target,(src,_) in plan['roles'][role]['base']['mounts'].items():
+            if target!=str(CODE):
+                source=src if target==HOME else c.private(TREE,'identity'+target)
+                result[target]=(str(source),target==HOME)
+        for log in (b.STATE[role][1],b.STATE[role][3]):
+            sub=str(Path(log).parent)
+            bind(sub,TREE/'markers'/sub)
+        bind(ARCHIVE,TREE/'history'/ARCHIVE)
+        bind(MARKET,LIVE/MARKET,True)
         for part in plan['history']:
-            bind(MARKET+'/'+part)
-    else:
-        for sub in b.STATE[role]:
-            bind(sub,True)
-        if role=='admin':
-            bind(APP+'/runtime-data')
+            sub=MARKET+'/'+part
+            bind(sub,TREE/'history'/sub)
+    if role=='admin':
+        sub=b.STATE[b.ROLES[2]][0]
+        bind(sub,LIVE/sub)
+    for sub in b.STATE[role]:
+        bind(sub,LIVE/sub,True)
     return result
 
 
@@ -483,7 +491,7 @@ def launch(plan,role):
         args.extend(['--health-cmd',health_cmd(),'--health-interval','30s','--health-timeout','5s',
                      '--health-retries','3','--health-start-period','20s'])
     if role==b.ROLES[2]:
-        args.extend(['--env-file',str(ENVFILE)])
+        args.extend(['--env-file',str(c.private(TREE,'engine.env'))])
     args.extend(['--env','GIT_OPTIONAL_LOCKS=0','--env','PYTHONDONTWRITEBYTECODE=1'])
     for dst,(src,write) in bindings(plan,role).items():
         b.absolute(src)
@@ -570,7 +578,7 @@ def pin(role,row):
     for port,targets in row['ports'].items():
         check(len(targets)==1 and targets[0]['HostPort'].isdecimal() and
               0<int(targets[0]['HostPort'])<65536,'ambiguous published port')
-    suffix='-r05-'+row['id'][:10]
+    suffix='-r06-'+row['id'][:10]
     return dict(old=row['id'], name=row['name'],restart=row['policy'],image=row['image'],
                 saved=row['name']+'-kept'+suffix,candidate=row['name']+'-stage'+suffix,
                 dns=sorted({a for a in row['aliases'] if b.valid_name(a)
@@ -588,13 +596,17 @@ def plan_now():
     history=periods(prior)
     check(all(k<=now for k in history) and now>'2026/04','unexpected archive horizon')
     check(writer() != Path(rows['executor']['mounts'][HOME][0]).stat().st_uid,'shared release principal')
-    return dict(sha=BASE,previous=str(prior),release=str(CHECKOUT),writer_uid=writer(),
+    return dict(version=c.VERSION,sha=BASE,previous=str(prior),release=str(CHECKOUT),writer_uid=writer(),
                 month=now,history=[k for k in history if k<now],dormant={},
                 roles={role:pin(role,row) for role,row in rows.items()})
 
+def month_ready(plan):
+    check(plan['month']==month_now(),'month rollover')
+
+
 def active_size(prior,month):
     check(re.fullmatch('20[0-9]{2}/(?:0[1-9]|1[0-2])',month),'UTC archive partition')
-    # Bound to current month. Existing history is mounted in place read-only.
+    # Bound to the current month. Historical inputs have distinct sealed mounts.
     current=prior/MARKET/month
     if not os.path.lexists(current):
         return 0
@@ -678,7 +690,8 @@ def quiet(service,prior):
 
 
 def save(path,data):
-    with path.open('xb') as f:
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'wb') as f:
         f.write(json.dumps(data,sort_keys=True,separators=(',',':')).encode())
         f.flush()
         os.fsync(f.fileno())
@@ -694,7 +707,7 @@ def backup(plan):
     check(physical(TREE.parent)==TREE.parent and not TREE.parent.stat().st_mode & 0o002,
           'unprotected public parent')
     check(not os.path.lexists(TREE) and TREE.parent.resolve()==TREE.parent,'new release area required')
-    check(shutil.disk_usage(TREE.parent).free>=512*1024**2,'space')
+    check(shutil.disk_usage(TREE.parent).free>=3072*1024**2,'space')
     TREE.mkdir(mode=0o700)
     CONTROL.mkdir(mode=0o700)
     save(LEDGER,plan)
@@ -716,7 +729,7 @@ def seal(file):
 
 def load_plan():
     data=json.loads(LEDGER.read_text())
-    check(data['sha']==BASE and data['release']==str(CHECKOUT) and set(data['roles'])==set(b.ROLES),'record drift')
+    check(data['version']==c.VERSION and data['sha']==BASE and data['release']==str(CHECKOUT) and set(data['roles'])==set(b.ROLES),'record drift')
     return data
 
 
@@ -726,14 +739,19 @@ def prepare(index):
     source=physical(Path(plan['roles']['executor']['base']['mounts'][HOME][0])/GIT_SOURCE)
     check(b.nonoverlap(source,TREE) and b.nonoverlap(source,physical(plan['previous'])),
           'seed alias')
+    c.anchor(TREE.parent,private=False)
+    c.assert_area()
+    c.audit_engine(plan)
+    c.check_inputs(plan)
     backup(plan)
+    c.anchor(TREE)
     principal=plan['writer_uid']
     WRITER_HOME.mkdir(mode=0o700)
     code=CHECKOUT
     # Owner-only bounded transfer. A new NAS principal does not require access
     # to the developer home. Only the fresh release gets the dedicated UID.
     seed.materialize(source,code,index)
-    # Only new binds get placeholders. No copy of a key or private environment.
+    # Placeholders contain no private content. Private copies stay outside Git.
     for path in list(b.STATE['executor'])+b.STATE['admin']+b.STATE[b.ROLES[2]]+[ARCHIVE,MARKET]:
         (code/path).mkdir(mode=0o755,parents=True,exist_ok=True)
     for previous_month in plan['history']:
@@ -751,46 +769,24 @@ def prepare(index):
     b.refs(code,BASE)
     os.chown(WRITER_HOME,principal,-1)
     LIVE.mkdir(mode=0o700)
-    for sub in b.STATE['executor']+[MARKET]:
+    for sub in [path for paths in b.STATE.values() for path in paths]+[MARKET]:
         (LIVE/sub).mkdir(mode=0o700,parents=True)
         check(not (LIVE/sub).stat().st_mode & 0o077,'DSM inheritance')
     for previous_month in plan['history']:
         (LIVE/MARKET/previous_month).mkdir(mode=0o700,parents=True)
+    c.provision(plan)
     for role in b.ROLES:
         mounts_ready(plan,role)
     save(CONTROL/'prepared.json',dict(sha=BASE,digest=seal(LEDGER)))
     print('PREPARED_FILES_ONLY')
 
 
-def copy_month(plan):
-    check(plan['month']==month_now(), 'UTC boundary: restage before offline handoff')
-    old=Path(plan['previous'])
-    src=old/MARKET/plan['month']
-    dst=LIVE/MARKET/plan['month']
-    needed=active_size(old,plan['month'])
-    check(needed+128*1024**2<shutil.disk_usage(TREE).free,'storage drift')
-    if not os.path.lexists(dst):
-        dst.mkdir(mode=0o700,parents=True)
-    if src.is_dir():
-        import filecmp
-        for item in src.iterdir():
-            out=dst/item.name
-            if not os.path.lexists(out):
-                with item.open('rb') as i,out.open('xb') as o:
-                    shutil.copyfileobj(i,o,length=65536)
-                    o.flush()
-                    os.fsync(o.fileno())
-            check(not out.is_symlink() and filecmp.cmp(item,out,shallow=False),'monthly copy mismatch')
-        check(active_size(old,plan['month'])==needed and
-              {x.name for x in src.iterdir()}=={x.name for x in dst.iterdir()},'monthly writer detected')
-    else:
-        check(not any(dst.iterdir()),'unaccounted data')
-
-
 def protected_call(plan,role,phase,*args):
     spec=plan['roles'][role]
     # Check each state transition in the same private lock. The old and new IDs are immutable.
     if args[0]=='create':
+        c.verify(plan)
+        check(tuple(launch(plan,role))==args,'changed create arguments')
         check(phase=='prepare' and args[-1]==spec['image'],'creation scope')
         check(args[-1]==spec['image'],'local image pin')
         check(args[-1]==spec['image'] and args[1:3]==('--name',spec['candidate']),
@@ -799,9 +795,9 @@ def protected_call(plan,role,phase,*args):
         check(phase in ('switch','rollback'),'lifecycle scope')
         if role=='executor' and args[0]=='update' and args[1]=='--restart=no':
             current=inspect(args[-1])
-            check(quiet(current,Path(plan['previous'])),'active task')
+            check(quiet(current,LIVE if phase=='rollback' else Path(plan['previous'])),'active task')
         if role=='executor' and args[0]=='stop':
-            check(quiet(inspect(args[-1]),Path(plan['previous'])),'writer at stop')
+            check(quiet(inspect(args[-1]),LIVE if phase=='rollback' else Path(plan['previous'])),'writer at stop')
         if args[0]=='start' and role=='executor' and phase=='switch':
             check(month_now()==plan['month'],'UTC turnover before candidate start')
         if args[0]=='start':
@@ -812,6 +808,15 @@ def protected_call(plan,role,phase,*args):
                   'second writer not fenced')
     else:
         raise Hold('unknown engine transition')
+    if args[0]=='start':
+        if phase=='switch':
+            check(args[-1]==pinned_id(role),'unrecognized new writer')
+            c.migrate(plan,role)
+            c.verify(plan)
+            c.confirm_transfer(plan,role)
+        else:
+            check(args[-1]==spec['old'],'unrecognized rollback writer')
+            c.rollback_inputs(plan,role)
     return engine(*args)
 
 
@@ -843,12 +848,20 @@ def ready(plan,role,cid):
 def perform(plan,phase,role):
     spec=plan['roles'][role]
     other_id=None if phase=='prepare' else pinned_id(role)
-    prior=physical(plan['previous'])
-    b.refs(prior,BASE)
+    prior=Path(plan['previous'])
+    if phase!='rollback':
+        c.verify(plan)
     if phase=='validate':
         ready(plan,role,other_id)
         return
     if phase=='switch':
+        month_ready(plan)
+        c.same_flags(plan)
+        if role=='executor':
+            check(all(inspect(plan['roles'][r]['name'])['id']==pinned_id(r)
+                      for r in b.ROLES[1:]),'executor last')
+        if role=='admin':
+            check((CONTROL/(b.ROLES[2]+'.transfer.json')).is_file(),'state publisher first')
         check(not any((CONTROL/(k+'.returned')).exists() for k in b.ROLES),'window already reversed')
         for who in b.ROLES:
             pinned_id(who)
@@ -865,9 +878,14 @@ def perform(plan,phase,role):
         if role=='executor' and inspect(spec['old'])['state']=='running':
             current=inspect(spec['old'])
             check(quiet(current,prior),'executor in use')
-            copy_month(plan)
-            check(quiet(current,prior),'writer started')
+            # Re-read identity after the first sample. Never infer quiescence from stale metadata.
+            c.verify(plan)
+            next_row=inspect(spec['old'])
+            check(next_row['id']==current['id'] and next_row['pid']==current['pid']
+                  and next_row['state']=='running','executor changed while waiting')
+            check(quiet(next_row,prior),'writer started')
     if phase=='rollback':
+        c.reverse_order(plan,role)
         check(inspect(spec['old'])['image']==spec['image'],'fallback image drift')
     outcome=b.handoff(plan,role,phase,other_id,
                       lambda *args:protected_call(plan,role,phase,*args),
@@ -909,7 +927,20 @@ def authorize(action,role,permission):
           (action if not role else action+'-'+role),'separate owner approval required')
 
 
+RELEASE_INPUTS={}
+
+
 def dispatch(argv,index):
+    global RELEASE_INPUTS
+    RELEASE_INPUTS=index
+    if len(argv)==2 and argv[0]=='reference':
+        # Only on an independent, offline trusted reference. No service access.
+        os.umask(0o077)
+        path=Path(argv[1])
+        check(path.is_absolute() and path.resolve(strict=True)==path,'reference location')
+        save(path/'approved.json',dict(version=c.VERSION,baseline=BASE,files=c.reference(path)))
+        print('PRIVATE_REFERENCE_ONLY')
+        return
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['probe','stage','status','prepare','verify','switch','validate','rollback'])
     parser.add_argument('role',choices=b.ROLES,nargs='?')
@@ -924,6 +955,10 @@ def dispatch(argv,index):
         report()
         return
     os.umask(0o077)
+    c.anchor(TREE.parent,private=False)
+    if args.action!='stage':
+        c.anchor(TREE)
+        c.anchor(CONTROL)
     directory=physical(TREE.parent if args.action=='stage' else CONTROL)
     fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
@@ -946,7 +981,7 @@ def main(argv,index):
     def timeout(*_):
         raise Hold('time budget')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(48 if argv==['probe'] else 260)
+    signal.alarm(60 if argv==['probe'] else 300)
     try:
         dispatch(argv,index)
         return 0

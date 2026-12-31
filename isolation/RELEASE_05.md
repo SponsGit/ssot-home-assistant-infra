@@ -1,3 +1,7 @@
+> **Ingetrokken voor uitvoering.** Bewaar M5 als meetbewijs. De enige
+> actuele instructie staat in [RELEASE-06](RELEASE_06.md). De oude bindbronnen
+> zijn schrijfbaar door de ontwikkelidentiteit.
+
 # RELEASE-05 • Synology onder beheer van de eigenaar
 
 HOLD op hostvoorbereiding en omschakeling. Deze instructie vervangt de algemene
@@ -94,30 +98,7 @@ servicenamen. De uitvoer bevat geen waarden uit private configuratie,
 inspectiedumps of sleutelmateriaal. De oude foutpositieve beheertoegangscontrole
 en de afgeronde schrijfproef zijn uitgesloten.
 
-~~~sh
-sudo /bin/sh -eu -s -- probe <<'DSM_READ_ONLY'
-set -eu
-PATH=/usr/local/bin:/usr/bin:/bin
-export PATH
-D=$(command -v docker) || exit 2
-P=$(command -v python3) || { echo HOLD_PYTHON3; exit 2; }
-H=$("$D" inspect --type=container -f '{{range .Mounts}}{{if eq .Destination "/home/dev"}}{{.Source}}{{end}}{{end}}' dev-ubuntu)
-case "$H" in /volume*/*) ;; *) echo HOLD_HOME; exit 2;; esac
-exec "$P" -IBS -c '
-import hashlib,os,stat,sys
-path=sys.argv.pop(1)
-fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
-info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=201617:
-    raise SystemExit("HOLD_KIT_LENGTH")
-with os.fdopen(fd,"rb") as source:
-    data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="361050fe9a71d423d20a71dba5dac0dffc5b5a21eb6543d3dd923811b59fc03c":
-    raise SystemExit("HOLD_KIT_SHA256")
-exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-05-b0d63397.py" "$@"
-DSM_READ_ONLY
-~~~
+*Oude opdracht ingetrokken.*
 
 `READ_ONLY_COMPLETE` betekent dat de metadatacontrole afgelopen is.
 Een hold met een rolnaam identificeert de ontbrekende technische aanname.
@@ -172,38 +153,11 @@ De onderstaande functie controleert telkens het volledige pakket voordat
 zij precies de opgegeven fase uitvoert. Het controlewoord maakt een typefout
 herkenbaar. Het is geen vervanging voor de toestemming van de eigenaar.
 
-~~~sh
-release05() {
-  sudo /bin/sh -eu -s -- "$@" <<'DSM_PRIVATE_PHASE'
-set -eu
-PATH=/usr/local/bin:/usr/bin:/bin
-export PATH
-D=$(command -v docker) || exit 2
-P=$(command -v python3) || { echo HOLD_PYTHON3; exit 2; }
-H=$("$D" inspect --type=container -f '{{range .Mounts}}{{if eq .Destination "/home/dev"}}{{.Source}}{{end}}{{end}}' dev-ubuntu)
-case "$H" in /volume*/*) ;; *) echo HOLD_HOME; exit 2;; esac
-exec "$P" -IBS -c '
-import hashlib,os,stat,sys
-path=sys.argv.pop(1)
-fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
-info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=201617:
-    raise SystemExit("HOLD_KIT_LENGTH")
-with os.fdopen(fd,"rb") as source:
-    data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="361050fe9a71d423d20a71dba5dac0dffc5b5a21eb6543d3dd923811b59fc03c":
-    raise SystemExit("HOLD_KIT_SHA256")
-exec(compile(data,"DSM05","exec"),{})
-' "$H/dsm05-05-b0d63397.py" "$@"
-DSM_PRIVATE_PHASE
-}
-~~~
+*Oude opdracht ingetrokken.*
 
 ### Alleen bestanden en terugkeerbewijs
 
-~~~sh
-release05 stage --approve stage
-~~~
+*Oude opdracht ingetrokken.*
 
 Verwacht `PREPARED_FILES_ONLY`. Deze fase schrijft uitsluitend in het nieuwe
 NAS-gebied. Zij creëert, start of stopt geen dienst. De vorige checkout, Git,
@@ -244,15 +198,7 @@ creatie gebruik de gereserveerde naam en het lokale register voor identificatie.
 Bij ontbrekend ontvangstbewijs blijft de originele service leidend. Voer geen
 tweede create uit om een onbekende uitkomst te verhelpen.
 
-~~~sh
-release05 prepare admin --approve prepare-admin
-release05 verify admin --approve verify-admin
-release05 prepare normalizer --approve prepare-normalizer
-release05 verify normalizer --approve verify-normalizer
-release05 prepare executor --approve prepare-executor
-release05 verify executor --approve verify-executor
-release05 status
-~~~
+*Oude opdracht ingetrokken.*
 
 ## Apart goedgekeurde omschakeling
 
@@ -267,30 +213,20 @@ Laat de uitvoerder als laatste wisselen. Sluit vooraf alleen actieve
 editorsessies in deze uitvoerder. De afzonderlijke ontwikkelclones blijven
 behouden.
 
-~~~sh
-release05 switch admin --approve switch-admin
-release05 validate admin
-~~~
+*Oude opdracht ingetrokken.*
 
 Wacht op de normale gezondheidstest en bevestig dat de beheerinterface en
 opgeslagen voorkeuren beschikbaar zijn. Een healthcheck kan nog aan het
 opstarten zijn. Gebruik status en valideer opnieuw. Bij onverwachte
 effecten stopt iedere volgende fase.
 
-~~~sh
-release05 switch normalizer --approve switch-normalizer
-release05 validate normalizer
-~~~
+*Oude opdracht ingetrokken.*
 
 Verifieer passief dat de bestaande abonnementen en datastroom hervatten,
 de normale cursor vooruitgaat en de cache actueel is. Geen testbericht,
 verversing of geforceerde synchronisatie.
 
-~~~sh
-release05 switch executor --approve switch-executor
-release05 validate executor
-release05 status
-~~~
+*Oude opdracht ingetrokken.*
 
 Laat op Windows de bestaande vertrouwde Remote SSH-verbinding intact.
 Open opnieuw met strikte hostcontrole en verifieer een zelfstandige
@@ -318,15 +254,7 @@ Na timeout, OOM, gewijzigde bron, UTC-overgang tijdens overdracht of
 dubbelzinnige naam blijft de status HOLD. Verifieer beide ID’s vanuit de
 onafhankelijke terminal voordat herstel wordt hervat.
 
-~~~sh
-release05 status
-release05 rollback executor --approve rollback-executor
-release05 status
-release05 rollback normalizer --approve rollback-normalizer
-release05 status
-release05 rollback admin --approve rollback-admin
-release05 status
-~~~
+*Oude opdracht ingetrokken.*
 
 Bevestig per rol de oorspronkelijke naam, ID, policy en unieke actieve
 schrijver. Verifieer daarna opnieuw de bestaande SSH-identiteit, service-

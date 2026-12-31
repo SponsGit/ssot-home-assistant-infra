@@ -10,8 +10,8 @@ import seed
 import synology
 
 SOURCE=Path.home()/synology.GIT_SOURCE
-PACKAGE=Path.home()/('dsm05-05-'+seed.PIN[:8]+'.py')
-PARTS=('boundary','seed','synology')
+PACKAGE=Path.home()/('dsm06-02-'+seed.PIN[:8]+'.py')
+PARTS=('boundary','seed','custody','synology')
 
 
 def render(index):
@@ -25,7 +25,7 @@ def render(index):
     encoded=base64.b64encode(zlib.compress(payload,1))
     return ("""import sys,types,json,zlib,base64
 sources,hashes=json.loads(zlib.decompress(base64.b64decode(EMBEDDED)))
-for name in ('boundary','seed','synology'):
+for name in ('boundary','seed','custody','synology'):
     module=types.ModuleType(name)
     sys.modules[name]=module
     exec(compile(sources[name],name+'.py','exec'),module.__dict__)

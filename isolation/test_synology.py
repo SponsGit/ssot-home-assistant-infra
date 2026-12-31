@@ -69,7 +69,7 @@ class Dsm05(unittest.TestCase):
     def test_month_drift_cannot_touch_state(self):
         with patch.object(m,'month_now',return_value='2027/01'),patch.object(m,'active_size') as size:
             with self.assertRaises(b.Hold):
-                m.copy_month({'month':'2026/12'})
+                m.month_ready({'month':'2026/12'})
             size.assert_not_called()
 
     def test_no_candidate_uses_the_previous_checkout_as_code(self):
@@ -78,7 +78,7 @@ class Dsm05(unittest.TestCase):
             mounts=m.bindings(plan,role)
             self.assertEqual(mounts[b.ROOT],(str(m.CHECKOUT),False))
             self.assertFalse(any(dst.startswith(b.ROOT+'/.git') for dst in mounts))
-            self.assertEqual(mounts[str(m.CODE/m.APP/'.venv')],(plan['previous']+'/'+m.APP+'/.venv',False))
+            self.assertEqual(mounts[str(m.CODE/m.APP/'.venv')],(str(m.TREE/'private'/m.APP/'.venv'),False))
             self.assertTrue(all(not rw for target,(_,rw) in mounts.items() if target.endswith('/.env')))
             if role!='executor':
                 self.assertEqual(mounts[str(m.CODE/m.APP/'runtime-data')][1],role==b.ROLES[2])
@@ -120,27 +120,21 @@ class Dsm05(unittest.TestCase):
         self.assertTrue(all(mount[str(m.CODE/d)]==(str(m.LIVE/d),True) for d in b.STATE['executor']))
         self.assertFalse(any(k.startswith('/ssot/.git') for k in mount))
         self.assertFalse(any(x[1] and x[0].startswith(p['previous']) for x in mount.values()))
-        self.assertEqual(mount[str(m.CODE/m.TRACKED)][0],p['previous']+'/'+m.TRACKED)
+        self.assertEqual(mount[str(m.CODE/m.TRACKED)][0],str(m.TREE/'history'/m.TRACKED))
 
-    def test_private_rollover_and_drift(self):
+    def test_offline_rollover_and_drift(self):
+        import custody
         with tempfile.TemporaryDirectory() as d:
             old=Path(d)/'kept'
-            new=Path(d)/'private'
-            month='2026/12'
-            (old/m.TRACKED).mkdir(parents=True)
-            active=old/m.MARKET/month
-            active.mkdir()
-            (active/'sample.xml').write_bytes(b'synthetic')
-            with patch.object(m,'LIVE',new),patch.object(m,'TREE',Path(d)):
-                plan=dict(previous=str(old),month=month)
-                m.copy_month(plan)
-                m.copy_month(plan)
-                self.assertEqual((new/m.MARKET/month/'sample.xml').read_bytes(),b'synthetic')
-                self.assertFalse((new/m.TRACKED).exists())
-                (active/'sample.xml').write_bytes(b'drift')
-                with self.assertRaises(b.Hold):
-                    m.copy_month(plan)
-                self.assertEqual((new/m.MARKET/month/'sample.xml').read_bytes(),b'synthetic')
+            dest=Path(d)/'new'
+            old.mkdir()
+            (old/'sample.xml').write_bytes(b'synthetic')
+            digest=custody.verified_copy(old,dest,'input')
+            (old/'sample.xml').write_bytes(b'drift')
+            self.assertNotEqual(digest,custody.snapshot(old))
+            with self.assertRaises(b.Hold):
+                custody.verified_copy(old,dest,'input')
+            self.assertEqual((dest/'sample.xml').read_bytes(),b'synthetic')
 
     def test_release_input_digest_blocks_changes(self):
         with tempfile.TemporaryDirectory() as d:
