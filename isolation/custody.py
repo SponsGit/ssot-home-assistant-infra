@@ -9,7 +9,7 @@ from pathlib import Path
 import boundary as b
 
 check = b.check
-VERSION = 'DSM06.2'
+VERSION = 'DSM07.1'
 LIMIT = 384 * 1024 * 1024
 MAX_FILES = 24000
 
@@ -196,27 +196,19 @@ def reference(folder):
 
 
 def approval():
-    import synology as m
-    folder=m.TREE.with_name(m.TREE.name+'-approval')
-    anchor(folder)
-    no_redirect(folder,list(mount_roots()))
-    path=folder/'approved.json'
-    b.private_file(path)
-    check(path.stat().st_size<=16384, 'reference size')
-    no_acl(path)
-    proof=json.loads(path.read_bytes(),object_pairs_hook=b.unique)
-    check(proof['version']==VERSION and proof['baseline']==m.BASE and
-          all(b.HEX.fullmatch(v) for v in proof['files'].values()),'trusted reference contract')
-    return proof['files']
+    import evidence
+    return evidence.private_receipt()['files']
 
 
 def check_inputs(plan, copy=False, metadata_only=False):
     import synology as m
     expected=approval()
+    import evidence
     files=sources(plan)
     prior=Path(plan['previous'])
     flags={str(source.relative_to(prior)):source for source,_ in markers(plan)}
     check(set(expected)==set(files)|set(flags),'private input inventory')
+    files=evidence.check_receipt_and_drift(plan)
     for name,source in flags.items():
         check(snapshot(source,purpose='flag',skip=('logs',),budget=1024**2)==expected[name],
               'marker approval drift')
@@ -488,7 +480,9 @@ def confirm_transfer(plan,role):
 def rollback_inputs(plan,role):
     # Old services keep their original, mutable data. Never restart changed legacy code blindly.
     import synology as m
+    import evidence
     check_inputs(plan)
+    evidence.permit_legacy(plan)
     receipt=m.CONTROL/(role+'.transfer.json')
     if receipt.exists():
         # A stale fallback must not silently overwrite candidate business state.

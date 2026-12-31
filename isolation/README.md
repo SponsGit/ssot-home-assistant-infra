@@ -1,9 +1,11 @@
 # DSM Git isolation • select the actual release
 
-**[RELEASE-06 • owner card](RELEASE_06.md)** is the only current route for the
-three-role separation. HOLD on host execution. The targeted role mount rehearsal
-and DSM05-M5 service findings remain evidence. The rights measurement closes
-the legacy input design. Keep all earlier instructions for historical context.
+**[RELEASE-07 • per-source identity and first owner action](RELEASE_07.md)** is
+the current operator entrypoint. DSM07.1 keeps the original rights fence,
+image rehearsal and host evidence from [RELEASE-06](RELEASE_06.md).
+Only the bounded, read-only evidence command is in scope. All private
+approvals and lifecycle operations stay on HOLD. Do not mix package versions.
+
 
 # Synology release isolation • HOLD • operator copy for a later approved window
 

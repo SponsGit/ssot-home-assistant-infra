@@ -1,3 +1,13 @@
+> **Alleen als historisch overdrachtscontract.** De
+> [RELEASE-07-kaart](RELEASE_07.md) vervangt de invoerprocedure, pakketpin,
+> startopdracht en toelating. De lifecycle-invarianten en de bewijzen van
+> eerdere tests blijven geldig voor hun oorspronkelijke bereik. Gebruik
+> geen opdrachten met het eerdere pakket.
+
+> **Vervangen door [RELEASE-07](RELEASE_07.md).** Deze kaart blijft het
+> contract voor de oorspronkelijke koppelingen, fasering en herstelproeven.
+> Gebruik uitsluitend de nieuwe pakketpin en de nieuwe toegangsprocedure.
+
 # RELEASE-06 • DSM06.2 • eigenaarskaart voor Synology
 
 **HOLD op hostwijzigingen.** Dit is de enige uitvoerkaart voor de eerste scheiding.

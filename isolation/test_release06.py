@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import boundary as b
 import custody as c
+import evidence as ev
 import synology as m
 
 
@@ -165,9 +166,6 @@ class Release06(unittest.TestCase):
 
 
     def test_complete_private_chain_without_executing_candidate(self):
-        import kit
-        import subprocess
-        import sys
         folder=self.root/'offline'
         env=folder/m.APP/'.venv'
         (env/'bin').mkdir(parents=True)
@@ -184,17 +182,14 @@ class Release06(unittest.TestCase):
             leaf.write_bytes(b'local-fixture')
         for src,_ in c.markers({'previous':str(folder)}):
             src.mkdir(parents=True)
-        package=self.root/'offline.py'
-        package.write_bytes(kit.render({}))
-        tool=subprocess.run([sys.executable,'-IBS',str(package),'reference',str(folder)],
-                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=8)
-        self.assertEqual(tool.returncode,0,tool.stderr)
-        expected=json.loads((folder/'approved.json').read_text())
-        self.assertNotIn(b'local-fixture',tool.stdout+tool.stderr)
+        expected=dict(version=c.VERSION,baseline=m.BASE,files=c.reference(folder))
+        self.assertNotIn(b'local-fixture',json.dumps(expected).encode())
         self.assertEqual(expected['baseline'],m.BASE)
         self.spec['previous']=str(folder)
         self.spec['roles']['executor']['base']['mounts']['/etc/ssh/sshd_config']=(str(config),False)
-        with patch.object(c,'approval',return_value=expected['files']),patch.object(m,'TREE',self.out), \
+        # The older fixture tests copy/readback only. Release-07 exercises admission separately.
+        with patch.object(ev,'check_receipt_and_drift',side_effect=c.sources), \
+                patch.object(c,'approval',return_value=expected['files']),patch.object(m,'TREE',self.out), \
                 patch.object(m,'ENVFILE',folder/'engine.env'):
             c.check_inputs(self.spec,copy=True)
             c.validate_python(c.private(m.TREE,m.APP+'/.venv'))

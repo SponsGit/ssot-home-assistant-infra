@@ -19,6 +19,7 @@ from pathlib import Path
 
 import boundary as b
 import custody as c
+import evidence as ev
 
 BASE = 'b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f'
 ORIGIN = 'https://github.com/SponsGit/ssot-home-assistant.git'
@@ -306,7 +307,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM06.2 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM07.1 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -856,6 +857,9 @@ def perform(plan,phase,role):
         return
     if phase=='switch':
         month_ready(plan)
+        # A rebuilt target must never silently bless a modified fallback.
+        ev.permit_legacy(plan)
+        ev.check_markers(plan)
         c.same_flags(plan)
         if role=='executor':
             check(all(inspect(plan['roles'][r]['name'])['id']==pinned_id(r)
@@ -885,6 +889,7 @@ def perform(plan,phase,role):
                   and next_row['state']=='running','executor changed while waiting')
             check(quiet(next_row,prior),'writer started')
     if phase=='rollback':
+        ev.permit_legacy(plan)
         c.reverse_order(plan,role)
         check(inspect(spec['old'])['image']==spec['image'],'fallback image drift')
     outcome=b.handoff(plan,role,phase,other_id,
@@ -933,7 +938,19 @@ RELEASE_INPUTS={}
 def dispatch(argv,index):
     global RELEASE_INPUTS
     RELEASE_INPUTS=index
+    if argv==['evidence']:
+        check(sys.version_info>=(3,8) and ENGINE and os.path.exists('/proc/self/status'),'read-only DSM interpreter or engine')
+        ev.evidence(index,ev.GITHUB)
+        return
+    if argv==['certify','--approve','certify']:
+        ev.certify(index,ev.GITHUB)
+        return
+    if argv and argv[0] in ('wheelhouse','rebuild'):
+        ev.offline(argv,index)
+        return
     if len(argv)==2 and argv[0]=='reference':
+        check(os.geteuid()!=0 and not os.path.lexists(TREE.parent) and not os.path.lexists(CODE),
+              'independent prior only')
         # Only on an independent, offline trusted reference. No service access.
         os.umask(0o077)
         path=Path(argv[1])
@@ -981,7 +998,7 @@ def main(argv,index):
     def timeout(*_):
         raise Hold('time budget')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(60 if argv==['probe'] else 300)
+    signal.alarm(120 if argv==['evidence'] else 1200 if argv[:1]==['certify'] else 60 if argv==['probe'] else 300)
     try:
         dispatch(argv,index)
         return 0

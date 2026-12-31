@@ -28,12 +28,23 @@ Bewaar de originele contexten en alle lokale gegevens. Geen werkboom,
 registratie, stash, gestopte container of origineel volume opruimen.
 
 
-## RELEASE-06 • technische overdracht op de bestaande SHA
+## RELEASE-07 • toelating per bron
+
+De [eigenaarskaart](isolation/RELEASE_07.md) koppelt de productbaseline aan
+de eerder vastgelegde bronlijst, de publieke infrastructuur, een vast
+Python-recept en beschermde lokale bewijzen. De eerste NAS-controle leest
+uitsluitend. Elke private bron moet aantoonbaar uit een eerder betrouwbaar
+bewijs komen of opnieuw onafhankelijk lokaal worden gevalideerd. GitHub
+en de runtimebron hebben een verschillende bewijsomvang. Bestaande
+schrijfrechten bewijzen geen historische wijziging. Een nieuw bewijs
+werkt vanaf het beoordelingsmoment.
+
+### Technische overdracht op de bestaande SHA
 
 De eigenaar heeft het alleen-lezen gedrag en de toegestane schrijfrechten
 met de bestaande drie images op de echte NAS aangetoond. CONTROL accepteerde
 ook de 17 eerdere tests. De resterende invoer hoort bij het
-[Synology-draaiboek](isolation/RELEASE_06.md). Containers, eerdere checkout,
+[Synology-draaiboek](isolation/RELEASE_07.md). Containers, eerdere checkout,
 oude werkbomen en alle vijf inactieve contexten blijven beschikbaar. Voor
 herstel van de omschakeling volstaan het lokale serviceprofiel, de
 oorspronkelijke ID's en bronkoppelingen, het actuele maandbewijs en de
@@ -48,7 +59,7 @@ heeft één rol. Een andere hostkoppeling of een afwijkend bovenliggend pad
 stopt de overdracht. Bij onduidelijke staat of concurrerende schrijvers
 blijven beide versies beschikbaar voor herstel.
 
-**HOLD op hostuitvoering.** Controleer de [eigenaarskaart](isolation/RELEASE_06.md)
+**HOLD op hostuitvoering.** Controleer de [eigenaarskaart](isolation/RELEASE_07.md)
 voor de nieuwe fasecommando’s en grenzen. De hostacceptatie na de aanpassing
 staat open. De bestaande releaseguard en bedrijfsbaseline blijven leidend.
 
