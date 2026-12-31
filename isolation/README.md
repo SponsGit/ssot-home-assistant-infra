@@ -1,13 +1,13 @@
 # DSM Git isolation • select the actual release
 
-**Current owner scope.** Investigation complete. Preserve existing Remote SSH sessions and permissions. No candidate SSH handoff until separate owner recovery access is verified. Keep the second source record out of the candidate.
+**[RELEASE-07 • DSM07.5 • operator card](RELEASE_07.md) • RELEASE_HOLD**
 
-**[RELEASE-07 • per-source identity and remote owner continuity](RELEASE_07.md)** is
-the current operator entrypoint. DSM07.4 keeps the original rights fence,
-image rehearsal and host evidence from [RELEASE-06](RELEASE_06.md).
-The owner inventory is complete. Keep the existing Remote SSH path intact and the production release on HOLD. All private
-approvals and lifecycle operations stay on HOLD. Do not mix package versions.
-
+The two owner logins have succeeded independently. The reference workstation
+still needs a confirmed comparison status. Preserve all existing permissions
+and all current Remote SSH routes. A pending package cannot produce an
+authorization target, even one containing only the historical first record.
+The independently predicted Python tree does not authorize an offline build
+or a service start. All older operational instructions are historical.
 
 # Synology release isolation • HOLD • operator copy for a later approved window
 

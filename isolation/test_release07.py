@@ -128,6 +128,10 @@ class PerSource(unittest.TestCase):
         cfg.write_bytes(b'fixture')
         sources={'identity'+b.SSH_AUTH:(folder,'authorization'),'identity/etc/ssh/sshd_config':(cfg,'input')}
         proof=dict(login=hashlib.sha256(blob).hexdigest(),server=hashlib.sha256(cfg.read_bytes()).hexdigest())
+        self.assertRaises(b.Hold,e.public_ssh,sources,proof)
+        other=blob[:-1]+b'B'
+        user.write_bytes(user.read_bytes()+t+b' '+base64.b64encode(other)+bytes([10]))
+        proof.update(roster=e.roster_reference((blob,other)),workstation='FIRST')
         e.public_ssh(sources,proof)
         cfg.write_bytes(b'different')
         with self.assertRaises(b.Hold):

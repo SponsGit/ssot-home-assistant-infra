@@ -9,7 +9,7 @@ from pathlib import Path
 import boundary as b
 
 check = b.check
-VERSION = 'DSM07.4'
+VERSION = 'DSM07.5'
 LIMIT = 384 * 1024 * 1024
 MAX_FILES = 24000
 
@@ -210,7 +210,7 @@ def copy_owner_access(plan,files,dest,expected):
           and m.TREE.is_absolute() and m.TREE.resolve(strict=True)==m.TREE
           and not os.path.lexists(dest) and src.resolve(strict=True)==src,'SSH projection boundary')
     check(snapshot(src,purpose='authorization')==expected,'old login approval drift')
-    data=evidence.owner_only_login(files,evidence.GITHUB)
+    data=evidence.projected_login(files,evidence.GITHUB)
     check(snapshot(src,purpose='authorization')==expected,'source changed while choosing owner')
     parent=private(m.TREE,'identity/etc/ssh')
     check(dest.parent==parent and (m.TREE/'private').resolve(strict=True)==m.TREE/'private',
@@ -230,7 +230,7 @@ def copy_owner_access(plan,files,dest,expected):
         stream.flush()
         os.fsync(stream.fileno())
     check(evidence.bounded(child)==data and snapshot(src,purpose='authorization')==expected,
-          'single-login copy drift')
+          'owner identity projection drift')
 
 
 def verify_owner_mount(directory,canonical):
@@ -240,12 +240,7 @@ def verify_owner_mount(directory,canonical):
     root,entry=b.authorization(directory)
     check([file.name for file in root.iterdir()]==[Path(m.HOME).name],'additional protected access')
     raw=evidence.bounded(entry)
-    check(raw.isascii() and raw.startswith(b'ssh-ed25519 ') and raw.count(b'\n')==1 and raw.endswith(b'\n') and
-          raw.count(b' ')==1,'additional destination identity')
-    pub=evidence.public_blob(raw.decode('ascii'))
-    import base64
-    check(hashlib.sha256(pub).hexdigest()==canonical['login'] and
-          raw==b'ssh-ed25519 '+base64.b64encode(pub)+bytes([10]),'destination owner drift')
+    evidence.verify_projection(raw,canonical)
 
 
 def check_inputs(plan, copy=False, metadata_only=False):

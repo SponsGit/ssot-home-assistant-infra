@@ -3,6 +3,7 @@ from pathlib import Path
 import base64
 import hashlib
 import json
+import re
 import sys
 import subprocess
 import provenance
@@ -12,7 +13,7 @@ import seed
 import synology
 
 SOURCE=Path.home()/synology.GIT_SOURCE
-PACKAGE=Path.home()/('dsm07-04-'+seed.PIN[:8]+'.py')
+PACKAGE=Path.home()/('dsm07-05-'+seed.PIN[:8]+'.py')
 PARTS=('boundary','seed','provenance','runtime07','custody','evidence','synology')
 
 
@@ -34,14 +35,38 @@ def github_policy():
                 server=hashlib.sha256(blob('ssh-config/sshd_config')).hexdigest())
 
 
-def render(index):
+def review_scope(records,observed='PENDING',reference=None):
+    """Offline packaging only. Bind to a previously reviewed pair, never the mutable runtime on import."""
+    import evidence
+    authority=github_policy()
+    seed.check(observed in ('FIRST','SECOND','PENDING'),'owner comparison state required')
+    seed.check(len(records)==2 and hashlib.sha256(records[0]).hexdigest()==authority['login'],
+               'owner inventory origin')
+    if reference is None:
+        seed.check(observed=='PENDING','independent runtime proof absent')
+        reference='0'*64
+    seed.check(isinstance(reference,str) and re.fullmatch('[0-9a-f]{64}',reference) and
+               (reference!='0'*64 or observed=='PENDING'),'runtime proof framing')
+    return dict(authority,roster=evidence.roster_reference(records),workstation=observed,projection=reference)
+
+
+def render(index,reviewed=None):
+    if reviewed is None:
+        # Offline source checks can still parse a kit. It cannot certify any identity.
+        reviewed=dict(github_policy(),roster='0'*64,workstation='PENDING',projection='0'*64)
+    seed.check(set(reviewed)=={'login','server','roster','workstation','projection'} and
+               reviewed['workstation'] in ('PENDING','FIRST','SECOND') and
+               all(reviewed[k]==v for k,v in github_policy().items()) and
+               all(isinstance(reviewed[k],str) and re.fullmatch('[0-9a-f]{64}',reviewed[k]) and
+                   (reviewed[k]!='0'*64 or reviewed['workstation']=='PENDING') for k in ('roster','projection')),
+               'independent private policy binding')
     modules={}
     for name in PARTS:
         program=Path(__file__).with_name(name+'.py').read_text()
         compile(program,name+'.py','exec')
         modules[name]=program
     # In-memory imports only. No path search for privileged project modules.
-    payload=json.dumps([modules,index,github_policy()],separators=(',',':'),sort_keys=True).encode()
+    payload=json.dumps([modules,index,reviewed],separators=(',',':'),sort_keys=True).encode()
     encoded=base64.b64encode(zlib.compress(payload,1))
     return ("""import sys,types,json,zlib,base64
 sources,hashes,origin=json.loads(zlib.decompress(base64.b64decode(EMBEDDED)))
@@ -57,8 +82,11 @@ raise SystemExit(module.main(sys.argv[1:],hashes))
 if __name__=='__main__':
     check=seed.check
     check(SOURCE.is_dir() and SOURCE.resolve()==SOURCE and PACKAGE.parent.resolve()==PACKAGE.parent,'physical seed')
+    # No automatic enrollment and no discovery of production authorities from this clone.
+    # A standalone build is intentionally inert. The private reviewed build uses
+    # review_scope() and the version-matched offline product reader.
     data=render(seed.manifest(SOURCE))
     check(len(data)<512*1024,'private kit cap')
     with PACKAGE.open('xb') as f:
         f.write(data)
-    print(PACKAGE.name,len(data),hashlib.sha256(data).hexdigest())
+    print('REVIEW_ONLY RELEASE_HOLD')

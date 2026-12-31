@@ -80,14 +80,19 @@ class Diagnose(unittest.TestCase):
         self.assertIn('UNVERIFIED',log)
 
     def test_ssh_login_pass_server_drift(self):
-        auth=self.root/Path(m.HOME).name
-        blob=b'\x00\x00\x00\x0bssh-ed25519'+bytes(36)
+        folder=self.root/'owner'
+        folder.mkdir()
+        auth=folder/Path(m.HOME).name
+        blob=bytes([0,0,0,11])+b'ssh-ed25519'+bytes([0,0,0,32])+b'A'*32
         auth.write_bytes(b'ssh-ed25519 '+base64.b64encode(blob)+b' private-name')
         policy=self.root/'server'
         policy.write_bytes(b'private-name\r\n')
-        files={'identity'+b.SSH_AUTH:(self.root,None),'identity/etc/ssh/sshd_config':(policy,None)}
+        files={'identity'+b.SSH_AUTH:(folder,None),'identity/etc/ssh/sshd_config':(policy,None)}
         pins={'login':hashlib.sha256(blob).hexdigest(),'server':hashlib.sha256(b'private-name\n').hexdigest()}
-        with patch.object(b,'authorization',return_value=(self.root,auth)):
+        other=blob[:-1]+b'B'
+        auth.write_bytes(auth.read_bytes()+bytes([10])+b'ssh-ed25519 '+base64.b64encode(other)+bytes([10]))
+        pins.update(roster=ev.roster_reference((blob,other)),workstation='SECOND')
+        with patch.object(b,'authorization',return_value=(folder,auth)):
             self.assertFalse(ev.report('ssh',lambda:ev.ssh_detail(files,pins)))
         self.assertIn('login_policy PASS',self.out.getvalue())
         self.assertIn('CRLF_ONLY',self.out.getvalue())

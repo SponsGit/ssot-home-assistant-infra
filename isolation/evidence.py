@@ -20,7 +20,7 @@ check=b.check
 ENVIRONMENTS=('.env', b.PROJECT+'/.env','engine.env')
 VENV=b.PROJECT+'/.venv'
 SPECIAL=('PAUSED','LIVE_APPLY_ENABLED')
-PROTOCOL='DSM07.4'
+PROTOCOL='DSM07.5'
 ENV_KEYS=set("""DATABASE_URL MIGRATION_DATABASE_URL ENTSOE_API_TOKEN RAW_ARCHIVE_ROOT
 LOG_LEVEL ENERGY_PRICE_VAT_RATE REGULATED_TARIFF_REGION_CODE CREG_REIMBURSEMENT_REGION_CODE
 HA_URL HA_BASE_URL HA_TOKEN MQTT_HOST MQTT_PORT MQTT_USERNAME MQTT_PASSWORD
@@ -230,13 +230,7 @@ def key_matches(path,label,external):
 def public_ssh(files,canonical,owner=False):
     if owner:
         return owner_gate(files,canonical)
-    # Keep source diagnosis strict even when a primary-only target has been proposed.
-    _,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
-    count=sum(1 for line in bounded(entry).splitlines() if line.strip() and not line.startswith(b'#'))
-    check(count==1,'additional login on current service')
-    owner_only_login(files,canonical)
-    check(count==sum(1 for line in bounded(entry).splitlines()
-                       if line.strip() and not line.startswith(b'#')),'access count drift')
+    projected_login(files,canonical)
 
 
 def verify_keys(files,anchors):
@@ -378,36 +372,88 @@ def legacy_pin(index,profile):
     return {**index,**legacy_modes(index,profile)}
 
 
-def owner_only_login(files,canonical):
-    """The source is evidence only. Construct one plain record from the reviewed first identity."""
+def login_records(files,canonical):
+    """Read only the two expected login records. Labels carry no authority."""
     import synology as m
     directory,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
     check([f.name for f in directory.iterdir()]==[Path(m.HOME).name],'additional access file')
     lines=[x for x in bounded(entry).decode('ascii').splitlines() if x.strip() and not x.startswith('#')]
-    check(len(lines) in (1,2) and all(0<len(x)<=8192 and
+    check(len(lines)==2 and all(0<len(x)<=8192 and
           all(ch=='\t' or ch.isprintable() for ch in x) for x in lines),
           'unexpected authorization shape')
-    check(hashlib.sha256(bounded(files['identity/etc/ssh/sshd_config'][0])).hexdigest()==canonical['server'],
-          'server configuration revision')
+    check(all(len(x.split())>=2 for x in lines),'missing access fields')
+    check(all(x.startswith('ssh-ed25519 ') and
+              x.split()[1]==base64.b64encode(public_blob(x)).decode('ascii') for x in lines),
+          'unexpected login type or encoding')
     first=public_blob(lines[0])
     check(len(first)==51 and first[:19]==b'\0\0\0\x0bssh-ed25519\0\0\0\x20' and
           hashlib.sha256(first).hexdigest()==canonical['login'],'first login authority')
-    if len(lines)==2:
-        other=public_blob(lines[1])
-        check(other!=first and other[:19]==first[:19] and len(other)==51,'source access inventory drift')
-    # Never copy a comment, key option, second login, or a full authorization directory.
-    return b'ssh-ed25519 '+base64.b64encode(first)+b'\n'
+    items=(first,public_blob(lines[1]))
+    return items
+
+
+def source_logins(files,canonical):
+    check(hashlib.sha256(bounded(files['identity/etc/ssh/sshd_config'][0])).hexdigest()==canonical['server'],
+          'server configuration revision')
+    items=login_records(files,canonical)
+    roster_reference(items)
+    return items
+
+
+def roster_reference(blobs):
+    """The reviewed set is private and ordered. Never print it or include it in shared evidence."""
+    check(len(blobs)==2 and all(isinstance(t,bytes) for t in blobs) and blobs[0]!=blobs[1] and
+          all(len(raw)==51 and raw[:19]==bytes([0,0,0,11])+b'ssh-ed25519'+bytes([0,0,0,32])
+              for raw in blobs),'two distinct plain logins required')
+    return hashlib.sha256(b'DSM07.5:reviewed-source:'+b''.join(blobs)).hexdigest()
+
+
+def scope(canonical):
+    role=canonical.get('workstation')
+    check(isinstance(role,str) and role in ('FIRST','SECOND') and isinstance(canonical.get('roster'),str)
+          and b.HEX.fullmatch(canonical['roster']) and canonical['roster']!='0'*64,'workstation evidence missing')
+    return 'reviewed-owner-'+role.lower()
+
+
+def projected_login(files,canonical):
+    """A pending status never produces a primary-only fallback."""
+    scope(canonical)
+    blobs=source_logins(files,canonical)
+    check(hmac.compare_digest(roster_reference(blobs),canonical['roster']),'reviewed login pair changed')
+    count=1 if canonical['workstation']=='FIRST' else 2
+    return b''.join(plain_login(blob) for blob in blobs[:count])
+
+
+def plain_login(blob):
+    return b'ssh-ed25519 '+base64.b64encode(blob)+bytes([10])
+
+
+def verify_projection(data,canonical):
+    """Verify the exact candidate again at the mount. No options, extra users or reordered bytes."""
+    scope(canonical)
+    records=data.splitlines()
+    count=1 if canonical['workstation']=='FIRST' else 2
+    check(len(records)==count and all(x.isascii() and len(x)<=128 for x in records),'candidate access count')
+    items=[public_blob(line.decode('ascii')) for line in records]
+    check(len(items[0])==51 and items[0][:19]==bytes([0,0,0,11])+b'ssh-ed25519'+bytes([0,0,0,32]) and
+          hashlib.sha256(items[0]).hexdigest()==canonical['login'] and
+          data==b''.join(plain_login(record) for record in items),'candidate primary or framing drift')
+    if count==2:
+        check(hmac.compare_digest(roster_reference(items),canonical['roster']),'candidate owner drift')
 
 
 def owner_gate(files,canonical):
-    """Later, explicitly approved certification only. The reviewed public pin must also fit the owner."""
-    login=owner_only_login(files,canonical)
-    independent=known_identity('OWNER / verified separate Remote SSH recovery login, primary only')
-    digest=hashlib.sha256(public_blob(login.decode())).digest()
-    check(hmac.compare_digest(independent,'SHA256:'+base64.b64encode(digest).decode().rstrip('=')),
-          'independent primary owner access required')
-    check(read_credential('CONTROL confirmed separate owner access and exclusion of all other logins')==
-          'PRIMARY-ONLY','independent access decision required')
+    """Only during a separate, approved private ceremony. The live file never vouches for itself."""
+    result=projected_login(files,canonical)
+    verify_projection(result,canonical)
+    slot=canonical['workstation']
+    candidate=public_blob(result.decode('ascii').splitlines()[0 if slot=='FIRST' else 1])
+    independent=known_identity('OWNER / independent Windows proof for position '+slot)
+    expected=hashlib.sha256(candidate).digest()
+    check(isinstance(independent,str) and independent.isascii() and hmac.compare_digest(independent,'SHA256:'+base64.b64encode(expected).decode().rstrip('=')),
+          'independent workstation proof required')
+    check(read_credential('CONTROL confirmed separate Synology access and reviewed Windows position '+slot)==
+          'OWNER-'+slot,'separate owner access decision missing')
 
 
 def report(label,probe):
@@ -445,10 +491,10 @@ def ssh_detail(files,canonical):
             if digest==canonical['login']:
                 recognized.add(pos)
         print('pinned_login_positions',sorted(recognized),'unique',len(distinct),'unsupported',invalid)
-        check(len(lines)==1,'access count')
-        blob=public_blob(lines[0])
-        print('login_framing=PASS')
-        check(hashlib.sha256(blob).hexdigest()==canonical['login'],'identity drift')
+        items=login_records(files,canonical)
+        check(hmac.compare_digest(roster_reference(items),canonical['roster']),'private roster changed')
+        scope(canonical)
+        print('login_scope=OWNER_REFERENCE_MATCH')
     def server():
         data=bounded(files['identity/etc/ssh/sshd_config'][0])
         if hashlib.sha256(data).hexdigest()!=canonical['server']:
@@ -700,6 +746,13 @@ def verify_config_by_source(files,proof):
                   'independent local field drift')
 
 
+def require_reference(value):
+    expected=GITHUB.get('projection')
+    check(isinstance(value,str) and isinstance(expected,str) and b.HEX.fullmatch(expected) and
+          expected!='0'*64 and hmac.compare_digest(value,expected),'Python reference mismatch')
+    return value
+
+
 def offline(argv,index):
     """The offline builder runs on a separate Linux workstation, never over the production tree."""
     import synology as m
@@ -714,7 +767,7 @@ def offline(argv,index):
     wheels,seed,out=map(Path,argv[1:])
     check(out.is_absolute() and out.resolve(strict=True)==out and out.is_dir()
           and not any(out.iterdir()),'separate empty output')
-    value=rt.rebuild(wheels,seed,out/'python',index)
+    value=require_reference(rt.rebuild(wheels,seed,out/'python',index))
     m.save(out/'runtime.json',dict(version=PROTOCOL,baseline=m.BASE,recipe=rt.recipe_id(),runtime=value))
     print('OFFLINE_PYTHON_VERIFIED','interpreter=CP312','arch=linux_x86_64',
           'dependencies',len(rt.LOCK),'runtime_acceptance=PENDING')
@@ -729,7 +782,7 @@ def runtime_receipt():
     meta=json.loads(bounded(path,4096),object_pairs_hook=b.unique)
     check(meta['version']==PROTOCOL and meta['baseline']==m.BASE and meta['recipe']==rt.recipe_id()
           and b.HEX.fullmatch(meta['runtime']),'independent Python build receipt')
-    return meta['runtime']
+    return require_reference(meta['runtime'])
 
 
 def protected_python():
@@ -763,6 +816,8 @@ def private_receipt():
           and (doc['retained'] is None or
                (isinstance(doc['retained'],str) and b.HEX.fullmatch(doc['retained']))),
           'owner scope record')
+    if 'identity'+b.SSH_AUTH in expected:
+        check(doc['provenance']['identity'+b.SSH_AUTH]==scope(GITHUB),'approval/login profile mismatch')
     check(doc['provenance'][VENV] in ('trusted-prior','independent-build'),'Python provenance')
     return doc
 
@@ -792,6 +847,8 @@ def approve_set(plan,canonical,index):
     """Private ceremony after permission; exception detail and owner entries stay inside the tty."""
     import synology as m
     files=c.sources(plan)
+    if 'identity'+b.SSH_AUTH in files:
+        projected_login(files,canonical)
     old=Path(plan['previous'])
     prior=legacy_proof()
     if prior:
@@ -852,7 +909,7 @@ def approve_set(plan,canonical,index):
     check_markers(plan,retained)
     check(before==capture(),'private input changed during owner verification')
     if 'identity'+b.SSH_AUTH in files:
-        provenance['identity'+b.SSH_AUTH]='pinned-primary-only'
+        provenance['identity'+b.SSH_AUTH]=scope(canonical)
     before[VENV]=python
     provenance[VENV]=runtime_origin
     return dict(version=PROTOCOL,baseline=m.BASE,infra=INFRA_PIN,lock=rt.recipe_id(),
@@ -928,12 +985,12 @@ def check_receipt_and_drift(plan):
     groups={str(source.relative_to(prior)) for source,_ in c.markers(plan)}
     check(set(doc['files'])==set(files)|groups,'identity source inventory drift')
     # Re-check public authorities and the human-readable contract as well as file integrity.
-    check(doc['provenance']['identity'+b.SSH_AUTH]=='pinned-primary-only',
-          'primary-only owner authorization missing')
-    owner_only_login(files,GITHUB)
+    check(doc['provenance']['identity'+b.SSH_AUTH]==scope(GITHUB),
+          'owner authorization scope missing')
+    projected_login(files,GITHUB)
     config_files(files)
     check(all(doc['provenance'][k]=='trusted-prior' or
-          (k=='identity'+b.SSH_AUTH and doc['provenance'][k]=='pinned-primary-only') or
+          (k=='identity'+b.SSH_AUTH and doc['provenance'][k]==scope(GITHUB)) or
           (k in ENVIRONMENTS and doc['provenance'][k]=='new-owner-validation') or
           (k in groups and doc['provenance'][k]=='operations-contract') or
           (k==VENV and doc['provenance'][k]=='independent-build') or

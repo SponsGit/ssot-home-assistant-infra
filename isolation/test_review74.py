@@ -127,21 +127,24 @@ class OwnerReview(unittest.TestCase):
         text=io.StringIO()
         with patch.object(b,'authorization',return_value=(folder,user)),redirect_stdout(text):
             original=user.read_bytes()
-            selected=ev.owner_only_login(files,pins)
-            self.assertEqual(selected,first.split(b' redacted')[0]+b'\n')
+            first_pin=dict(pins,roster=ev.roster_reference((ev.public_blob(first.decode()),ev.public_blob(second.decode()))),
+                           workstation='FIRST')
+            self.assertRaises(b.Hold,ev.projected_login,files,pins)
+            selected=ev.projected_login(files,first_pin)
+            self.assertEqual(selected,first.split(b' redacted')[0]+bytes([10]))
             self.assertEqual(user.read_bytes(),original)
             self.assertRaises(b.Hold,ev.public_ssh,files,pins)
-            for changed in (first+first,second+first,first+second+third,first+b'bad\n',
-                            b'restrict '+first+second,second,first+b'command=fixture '+second):
+            for changed in (first+first,second+first,first+second+third,first+b'bad'+bytes([10]),
+                            b'restrict '+first+second,second,first+b'command=invalid '+second):
                 user.write_bytes(changed)
-                self.assertRaises(b.Hold,ev.owner_only_login,files,pins)
+                self.assertRaises(b.Hold,ev.projected_login,files,first_pin)
             user.write_bytes(original)
             with patch.object(ev,'known_identity',return_value='unverified'), \
                  patch.object(ev,'read_credential',side_effect=AssertionError):
-                self.assertRaises(b.Hold,ev.owner_gate,files,pins)
+                self.assertRaises(b.Hold,ev.owner_gate,files,first_pin)
             with patch.object(ev,'known_identity',return_value='SHA256:'+base64.b64encode(one).decode().rstrip('=')), \
                  patch.object(ev,'read_credential',return_value='DENIED'):
-                self.assertRaises(b.Hold,ev.owner_gate,files,pins)
+                self.assertRaises(b.Hold,ev.owner_gate,files,first_pin)
             self.assertEqual(user.read_bytes(),original)
         self.assertEqual(text.getvalue(),'')
 
@@ -163,6 +166,7 @@ class OwnerReview(unittest.TestCase):
         proof=c.snapshot(old,purpose='authorization')
         dest=c.private(m.TREE,label)
         (m.TREE/'private').mkdir(parents=True)
+        policy.update(workstation='FIRST',roster=ev.roster_reference((blob,alt)))
         with patch.object(ev,'GITHUB',policy,create=True), \
              patch.object(b,'authorization',side_effect=lambda folder:(folder,folder/rel)), \
              patch.object(c,'verified_copy',side_effect=AssertionError):
@@ -182,7 +186,8 @@ class OwnerReview(unittest.TestCase):
         user=path/Path(m.HOME).name
         payload=b'\0\0\0\x0bssh-ed25519'+bytes((0,0,0,32))+b'Z'*32
         raw=b'ssh-ed25519 '+base64.b64encode(payload)+b'\n'
-        proof={'login':hashlib.sha256(payload).hexdigest()}
+        proof={'login':hashlib.sha256(payload).hexdigest(),'workstation':'FIRST',
+               'roster':ev.roster_reference((payload,payload[:-1]+b'0'))}
         with patch.object(b,'authorization',return_value=(path,user)):
             user.write_bytes(raw)
             c.verify_owner_mount(path,proof)
