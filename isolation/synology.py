@@ -307,7 +307,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM07.3 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM07.4 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
@@ -552,7 +552,8 @@ def mounts_ready(plan,role):
         source=Path(src)
         if dest==b.SSH_AUTH:
             check(not rw,'writable SSH authorization')
-            b.authorization(source)
+            check(source==c.private(TREE,'identity'+b.SSH_AUTH),'legacy authorization reuse')
+            c.verify_owner_mount(source,ev.GITHUB)
         check(source.resolve(strict=True)==source and not source.is_symlink(), 'changed bind source')
         check(not any(source.samefile(root/q) for q in ('.git','.git/objects','.git/refs',APP+'/src',APP+'/scripts')),
               'Git or code alias')
@@ -859,7 +860,7 @@ def perform(plan,phase,role):
         month_ready(plan)
         # A rebuilt target must never silently bless a modified fallback.
         ev.permit_legacy(plan)
-        ev.check_markers(plan)
+        ev.check_markers(plan,ev.private_receipt().get("retained"))
         c.same_flags(plan)
         if role=='executor':
             check(all(inspect(plan['roles'][r]['name'])['id']==pinned_id(r)

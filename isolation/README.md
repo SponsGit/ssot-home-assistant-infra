@@ -1,9 +1,11 @@
 # DSM Git isolation • select the actual release
 
-**[RELEASE-07 • per-source identity and first owner action](RELEASE_07.md)** is
-the current operator entrypoint. DSM07.3 keeps the original rights fence,
+**Current owner scope.** Investigation complete. Preserve existing Remote SSH sessions and permissions. No candidate SSH handoff until separate owner recovery access is verified. Keep the second source record out of the candidate.
+
+**[RELEASE-07 • per-source identity and remote owner continuity](RELEASE_07.md)** is
+the current operator entrypoint. DSM07.4 keeps the original rights fence,
 image rehearsal and host evidence from [RELEASE-06](RELEASE_06.md).
-Only the bounded, read-only diagnose command is in scope. All private
+The owner inventory is complete. Keep the existing Remote SSH path intact and the production release on HOLD. All private
 approvals and lifecycle operations stay on HOLD. Do not mix package versions.
 
 

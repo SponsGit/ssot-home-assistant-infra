@@ -9,7 +9,7 @@ from pathlib import Path
 import boundary as b
 
 check = b.check
-VERSION = 'DSM07.3'
+VERSION = 'DSM07.4'
 LIMIT = 384 * 1024 * 1024
 MAX_FILES = 24000
 
@@ -200,6 +200,54 @@ def approval():
     return evidence.private_receipt()['files']
 
 
+def copy_owner_access(plan,files,dest,expected):
+    """For a later approved new tree only. The existing authorization directory is never a target."""
+    import synology as m
+    import evidence
+    name='identity'+b.SSH_AUTH
+    src=files[name][0]
+    check(dest==private(m.TREE,name) and b.nonoverlap(dest,src) and b.nonoverlap(m.TREE,src)
+          and m.TREE.is_absolute() and m.TREE.resolve(strict=True)==m.TREE
+          and not os.path.lexists(dest) and src.resolve(strict=True)==src,'SSH projection boundary')
+    check(snapshot(src,purpose='authorization')==expected,'old login approval drift')
+    data=evidence.owner_only_login(files,evidence.GITHUB)
+    check(snapshot(src,purpose='authorization')==expected,'source changed while choosing owner')
+    parent=private(m.TREE,'identity/etc/ssh')
+    check(dest.parent==parent and (m.TREE/'private').resolve(strict=True)==m.TREE/'private',
+          'SSH parent spelling')
+    for ancestor in reversed([p for p in (parent,)+tuple(parent.parents) if m.TREE/'private' in p.parents]):
+        check(not os.path.lexists(ancestor) or
+              (stat.S_ISDIR(ancestor.lstat().st_mode) and ancestor.resolve(strict=True)==ancestor),
+              'alternate identity target')
+        ancestor.mkdir(mode=0o700,exist_ok=True)
+    check(parent.resolve(strict=True)==parent,'SSH target alias')
+    dest.mkdir(mode=0o700)
+    dest.chmod(0o755)
+    child=dest/Path(m.HOME).name
+    fd=os.open(child,os.O_NOFOLLOW|os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    with os.fdopen(fd,'wb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    check(evidence.bounded(child)==data and snapshot(src,purpose='authorization')==expected,
+          'single-login copy drift')
+
+
+def verify_owner_mount(directory,canonical):
+    """Never infer destination authorization from a full source snapshot."""
+    import synology as m
+    import evidence
+    root,entry=b.authorization(directory)
+    check([file.name for file in root.iterdir()]==[Path(m.HOME).name],'additional protected access')
+    raw=evidence.bounded(entry)
+    check(raw.isascii() and raw.startswith(b'ssh-ed25519 ') and raw.count(b'\n')==1 and raw.endswith(b'\n') and
+          raw.count(b' ')==1,'additional destination identity')
+    pub=evidence.public_blob(raw.decode('ascii'))
+    import base64
+    check(hashlib.sha256(pub).hexdigest()==canonical['login'] and
+          raw==b'ssh-ed25519 '+base64.b64encode(pub)+bytes([10]),'destination owner drift')
+
+
 def check_inputs(plan, copy=False, metadata_only=False):
     import synology as m
     expected=approval()
@@ -210,6 +258,9 @@ def check_inputs(plan, copy=False, metadata_only=False):
     check(set(expected)==set(files)|set(flags),'private input inventory')
     files=evidence.check_receipt_and_drift(plan)
     for name,source in flags.items():
+        if name==str(Path(b.STATE['executor'][1]).parent) and projection():
+            check(projected_pause(plan,projection())==expected[name],'retained marker drift')
+            continue
         check(snapshot(source,purpose='flag',skip=('logs',),budget=1024**2)==expected[name],
               'marker approval drift')
     entries=list(mount_roots())
@@ -223,14 +274,16 @@ def check_inputs(plan, copy=False, metadata_only=False):
             continue
         if copy:
             dest=private(m.TREE,name)
-            verified_copy(source,dest,kind,expected[name])
             if kind=='authorization':
+                copy_owner_access(plan,files,dest,expected[name])
                 # sshd may open the per-user key after dropping privileges.
                 user_file=dest/Path(m.HOME).name
                 uid=Path(plan['roles']['executor']['base']['mounts'][m.HOME][0]).stat().st_uid
                 check(uid not in (0,m.writer()),'SSH developer identity')
                 os.chown(user_file,uid,-1,follow_symlinks=False)
-                b.authorization(dest)
+                verify_owner_mount(dest,evidence.GITHUB)
+            else:
+                verified_copy(source,dest,kind,expected[name])
             if kind=='venv':
                 validate_python(dest)
         else:
@@ -282,15 +335,84 @@ def markers(plan):
         yield prev/path, m.TREE/'markers'/path
 
 
+def neighbor_inventory(plan):
+    """Bounded lstat-only inventory. Never descend into, read, move or copy a neighboring object."""
+    import evidence
+    src,_=next(markers(plan))
+    check(src.is_absolute() and src.resolve(strict=True)==src,'task10 inventory alias')
+    root=src.lstat()
+    items={}
+    with os.scandir(src) as scan:
+        for i,node in enumerate(scan):
+            check(i<12,'unexpected task10 neighbor count')
+            st=node.stat(follow_symlinks=False)
+            check(st.st_dev==root.st_dev and not st.st_mode & 0o6000,'unsafe task10 entry')
+            if node.name=='logs':
+                check(stat.S_ISDIR(st.st_mode),'log substitution')
+                continue
+            check(node.name!=evidence.SPECIAL[0] and node.name not in evidence.SPECIAL and
+                  node.name.isascii() and node.name.isprintable() and len(node.name)<=255 and
+                  (stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink==1)),
+                  'unknown task10 state')
+            items[node.name]=fingerprint(st)
+    check(fingerprint(root)==fingerprint(src.lstat()) and src.resolve(strict=True)==src,'task10 root drift')
+    if not items:
+        return None
+    check(len(items)==10 and sum(stat.S_ISREG(v[4]) for v in items.values())==6 and
+          sum(k.startswith((evidence.SPECIAL[0]+'.',evidence.SPECIAL[0]+'_')) for k in items)==5,
+          'unreviewed neighbor profile')
+    token=json.dumps([root.st_dev,root.st_ino,items],sort_keys=True,separators=(',',':')).encode()
+    return hashlib.sha256(token).hexdigest()
+
+
+def projected_pause(plan,pin):
+    """An empty protected parent projects ABSENT. No sibling bytes cross the boundary."""
+    check(pin and neighbor_inventory(plan)==pin,'retained task10 inventory drift')
+    return hashlib.sha256(('retained-in-place:'+pin).encode()).hexdigest()
+
+
+def projection():
+    import evidence
+    return evidence.private_receipt().get('retained')
+
+
+def projected_id(plan):
+    # The whole-directory rule applies whenever there is no other sibling.
+    import evidence
+    src,_=next(markers(plan))
+    check(src.is_absolute() and src.resolve(strict=True)==src,'task10 spelling')
+    with os.scandir(src) as scan:
+        if all(ent.name in ('logs',evidence.SPECIAL[0]) for ent in scan):
+            return None
+    actual=neighbor_inventory(plan)
+    check(actual,'retained inventory missing')
+    return projected_pause(plan,projection())
+
+
 def copy_flags(plan):
     for src,dst in markers(plan):
         wanted=approval()[str(src.relative_to(Path(plan['previous'])))]
-        verified_copy(src,dst,'flag',wanted,skip=('logs',),budget=1024**2)
+        scoped=projected_id(plan) if src==Path(plan['previous'])/Path(b.STATE['executor'][1]).parent else None
+        if scoped:
+            check(wanted==scoped,'retention authorization changed')
+            check(not os.path.lexists(dst) and b.nonoverlap(src,dst),'occupied marker destination')
+            dst.mkdir(mode=0o700,parents=True,exist_ok=False)
+            check(projected_id(plan)==wanted,'projection source changed')
+        else:
+            verified_copy(src,dst,'flag',wanted,skip=('logs',),budget=1024**2)
         (dst/'logs').mkdir(mode=0o700)
 
 
 def same_flags(plan):
     for src,dst in markers(plan):
+        scoped=projected_id(plan) if src==Path(plan['previous'])/Path(b.STATE['executor'][1]).parent else None
+        if scoped:
+            check(approval()[str(src.relative_to(Path(plan['previous'])))]==scoped==projected_id(plan),
+                  'marker projection proof changed')
+            check(dst.resolve(strict=True)==dst and dst.is_dir() and
+                  {p.name for p in dst.iterdir()}=={'logs'} and stat.S_ISDIR((dst/'logs').lstat().st_mode),
+                  'unexpected task10 target entries')
+            continue
         check(snapshot(src,purpose='flag',skip=('logs',),budget=1024**2)==
               snapshot(dst,purpose='flag',skip=('logs',),budget=1024**2),'operational marker drift')
 
@@ -482,7 +604,6 @@ def rollback_inputs(plan,role):
     import synology as m
     import evidence
     check_inputs(plan)
-    evidence.permit_legacy(plan)
     receipt=m.CONTROL/(role+'.transfer.json')
     if receipt.exists():
         # A stale fallback must not silently overwrite candidate business state.
@@ -497,10 +618,12 @@ def rollback_inputs(plan,role):
                   'new market intake needs reconciliation')
     if role=='executor':
         same_flags(plan)
+    evidence.permit_legacy(plan)
     b.refs(Path(plan['previous']),m.BASE)
     # A branch pin alone says nothing about overwritten tracked working files.
     import seed
-    for name,pin in m.RELEASE_INPUTS.items():
+    fallback=evidence.legacy_pin(m.RELEASE_INPUTS,evidence.private_receipt().get("legacy_modes","git"))
+    for name,pin in fallback.items():
         if not name.startswith('.git/') and '/.venv/' not in name:
             check(seed.transfer(Path(plan['previous']),Path(name))==pin,'fallback tracked file drift')
 

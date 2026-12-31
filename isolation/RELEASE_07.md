@@ -1,30 +1,78 @@
-# RELEASE-07 • DSM07.3 • Git-modi en gescheiden serviceaccounts
+# RELEASE-07 • DSM07.4 • toegang en overdrachtsgrenzen
 
-**Alleen de controle `diagnose` is nu aan de orde. Productie en RELEASE blijven op HOLD.**
-Gebruik één rechtstreekse DSM-SSH-sessie met de vertrouwde serveridentiteit.
-Sluit de ontwikkelsessie pas wanneer dit voor een latere wissel is afgesproken.
-Deze kaart vervangt de invoerprocedure van M6.2. De maatregelen voor Git,
-schrijvers, gekoppelde bronnen, locks, logging en terugkeer blijven gelden.
+**RELEASE_HOLD. De inventaris is afgerond. Geen nieuwe NAS-opdracht nodig.**
+De bestaande eigenaarstoegang via VS Code blijft operationeel. De tweede
+login blijft uitgesloten van de productieomgeving. Geen wijziging van de
+bestaande autorisaties, geen omschakeling en geen stop van de oude dienst.
+Alle volgende beslissingen betreffen alleen de code voor een later, afzonderlijk
+goedgekeurd venster. De versiegebonden kaart vervangt DSM07.3.
 
 | Levering | Waarde |
 |---|---|
-| Privépakket | `dsm07-03-b0d63397.py` in het bestaande ontwikkelhome |
-| Lengte | 240428 bytes |
-| Pakket-SHA-256 | `143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882` |
+| Privépakket | `dsm07-04-b0d63397.py` in het bestaande ontwikkelhome |
+| Lengte | 245876 bytes |
+| Pakket-SHA-256 | `1b965557ef1992e8086ec9a3825058a3fc4770851f91c6e8830c91049f440d19` |
 | [GitHub-productbaseline](https://github.com/SponsGit/ssot-home-assistant/blob/b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f) | `b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f` |
 | [GitHub-infrastructuurbron](https://github.com/SponsGit/ssot-home-assistant-infra/tree/524b09e2473503c5ba7a40ac2b554c35e76bc0a6) | `524b09e2473503c5ba7a40ac2b554c35e76bc0a6` |
 | Canonieke bronlijst | 2351 paden, bewaard uit de geverifieerde onafhankelijke bronoverdracht |
 | Productcontrole | [Product-PR #296](https://github.com/SponsGit/ssot-home-assistant/pull/296), offline `ai/verify_release07.py` |
 
-## Eén eigenaarsactie
+## Huidige stand en eerstvolgende beslissing
 
-Plak dit volledige blok in de DSM-terminal. De kit is aangeleverd via een
-ontwikkelmap waarvan de eigenaar het bestand kan vervangen. Neem de pakketpin
-uit de beoordeelde versie van deze kaart. De opdracht controleert type,
-omvang en SHA-256 en gebruikt dezelfde ingelezen bytes. De NAS leest alleen
-lokale metadata en begrensde invoer. Ze gebruikt geen netwerkroute naar
-een applicatie, voert de oude Python-omgeving niet uit en roept geen
-SSH-sleutelprogramma aan. Laat de bestaande rechten en markers staan.
+De twee regels geven toegang tot hetzelfde ontwikkelaccount. De eerste past
+bij de gereviewde infrastructuurbron. De tweede heeft een aanwijzing voor
+een editorwerkplek. Een vrij te kiezen commentaar levert geen onafhankelijke
+bevestiging. De herstelhandleiding en de clientconfiguratie verklaren het
+verbindingspad. Lokale tijdstippen van editorgebruik en aanmelding bewijzen
+de gebruikte identiteit onvoldoende. Een historisch geaccepteerde aanmelding
+moet uit een bestaande, betrouwbaar bewaarde client- of serverregistratie
+komen. De huidige sessie blijft bruikbaar zolang haar oude route blijft staan.
+
+De bestaande SSH-configuratie en autorisatiemap vormen de te behouden bron.
+Tijdens een latere, afzonderlijk goedgekeurde overdracht controleert de kit de
+vastgezette eerste identiteit, serverconfiguratie en volledige bron op drift.
+Zij vraagt onafhankelijk bewijs van de eerste identiteit en een bevestigde
+alternatieve toegang van de eigenaar. Geen tweede goedkeuringsroute.
+Alleen in een nieuw, onbezet doel mag een enkel nieuw record uit de
+eerste identiteit ontstaan. De selectie verwijdert alle commentaren en
+importeert geen andere regels. Een extra bestand, tweede record, afwijkende
+volgorde, onbekende optie, overlap of bronvervanging stopt de procedure.
+De bindcontrole toetst de kandidaat opnieuw. Een expliciete vrijgave en
+aangetoonde onafhankelijke eigenaarstoegang moeten voorafgaan aan een
+eventuele wissel. Bij twijfel blijft de oude dienst de toegangsroute.
+De eerdere synthetische mountproef dekt geen echte gebruikerslogin.
+
+### Afhandeling van de bestaande meting
+
+- De tien nevenobjecten bij taak 10 blijven in het oude pad. De vaste code
+  gebruikt de precieze pauzenaam en de logmap. De nieuwe route inventariseert
+  uitsluitend de directe metadata, begrensd op de gemeten vorm. De inhoud
+  van nevenobjecten blijft buiten de overdracht en het bewijs van hun inhoud.
+  Na expliciete latere toestemming wordt alleen de afwezigheid van de pauze
+  weergegeven in een lege afgeschermde oudermap met een logkoppeling.
+  Taak 13 behoudt de strikte markervergelijking. Een pauze, gewijzigde
+  inventaris of onverwacht doelobject blokkeert. De eigenaar moet de functie
+  van eventuele extra bedrijfsinvoer verifiëren vóór de afbakening.
+- Alle 114 wrappers stemmen inhoudelijk overeen. Het meetrapport begrensde
+  de lijst tot twaalf posities. De twee tellingen samen wijzen op positie
+  103 als dertiende, bij stabiele toestand. Alle dertien posities verwijzen
+  naar reguliere Python-bestanden in de vastgezette commit. Uitsluitend het
+  terugvalpad heeft een afzonderlijk te beoordelen profiel voor precies die
+  dertien extra uitvoerbits. De code verifieert de hele groep tweemaal en
+  vraagt uitdrukkelijke bevestiging. De referentie van de nieuwe checkout,
+  de inhoudscontrole en alle overige terugvalbestanden blijven strikt.
+- De twee afzonderlijke brokeraccounts voldoen aan het vormcontract.
+  Bevestiging per dienst, het onafhankelijke Python-bewijs en het herstelpad
+  voor de oude omgeving blijven open. Een nieuw opgebouwde omgeving levert
+  geen bewijs van de oudere omgeving. De volledige terugvalcontrole blijft
+  tijdens een onafhankelijke opbouw een afzonderlijke stopvoorwaarde.
+
+### Gearchiveerde alleen-lezen diagnose • niet opnieuw uitvoeren
+
+Voor een latere gerichte vergelijking kan de eigenaar onderstaande kaart
+na afzonderlijke afstemming gebruiken. De strikte broncontrole blijft HOLD
+melden bij de oorspronkelijke tweede login en overige bronverschillen.
+De opdracht schrijft geen bewijs en activeert geen kandidaat.
 
 ~~~sh
 sudo /bin/sh -eu -s -- diagnose <<'DSM_DIAGNOSTIC_ONLY'
@@ -40,14 +88,14 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=240428:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=245876:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882":
+if hashlib.sha256(data).hexdigest()!="1b965557ef1992e8086ec9a3825058a3fc4770851f91c6e8830c91049f440d19":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-03-b0d63397.py" "$@"
+' "$H/dsm07-04-b0d63397.py" "$@"
 DSM_DIAGNOSTIC_ONLY
 ~~~
 
@@ -59,9 +107,9 @@ Een groeps-HOLD of `PRIOR_OR_INDEPENDENT_REBUILD` vraagt afhandeling van
 die bron. Een ontbrekend volledig bestand verplicht niemand alle private
 invoer opnieuw te verzamelen.
 
-## Beslissingen na de eigenaarsmeting DSM07.2
+## Historische toelichting bij de DSM07.2-meting
 
-**Gebruik uitsluitend de nieuwe opdracht hierboven.** De oude referentie had
+Historische toelichting. De oude referentie had
 de uitvoerbit van het overdrachtsbestandssysteem overgenomen. Van 2.348
 Git-objecten kregen 394 reguliere bestanden daardoor een onjuiste X in het
 pakket. Elk object is met type, lengte, object-ID en inhoud opnieuw vergeleken
@@ -245,17 +293,26 @@ import hashlib,os,stat,sys
 path=sys.argv.pop(1)
 fd=os.open(path,os.O_NOFOLLOW|os.O_NONBLOCK|os.O_RDONLY)
 info=os.fstat(fd)
-if not stat.S_ISREG(info.st_mode) or info.st_size!=240428:
+if not stat.S_ISREG(info.st_mode) or info.st_size!=245876:
     raise SystemExit("HOLD_KIT_LENGTH")
 with os.fdopen(fd,"rb") as source:
     data=source.read(524289)
-if hashlib.sha256(data).hexdigest()!="143eae44c1a0919e6c067f851ccef58418018e312a2067af49da842e867bc882":
+if hashlib.sha256(data).hexdigest()!="1b965557ef1992e8086ec9a3825058a3fc4770851f91c6e8830c91049f440d19":
     raise SystemExit("HOLD_KIT_SHA256")
 exec(compile(data,"DSM07","exec"),{})
-' "$H/dsm07-03-b0d63397.py" "$@"
+' "$H/dsm07-04-b0d63397.py" "$@"
 DSM_PRIVATE_PHASE
 }
 ~~~
+
+Vóór een latere certificering vergelijkt de eigenaar zijn onafhankelijke
+referentie voor de eerste toegang met de gereviewde bron, bevestigt hij
+de afzonderlijke hersteltoegang en sluit hij andere identiteiten uit.
+Alleen in die toekomstige privésessie staan de beslistermen
+`RETAIN-TEN`, `LEGACY-13` en `PRIMARY-ONLY` voor afzonderlijk beoordeelde
+toestemmingen. Iedere afwijking of ontbrekende toestemming blokkeert.
+Geef de beslistermen nooit vooruit aan het programma door. Deze kaart
+geeft geen toestemming om de procedure uit te voeren.
 
 De afzonderlijke procedure `release07 certify --approve certify` hergebruikt
 betrouwbare historische treffers. Het programma vergelijkt resterende
@@ -295,7 +352,7 @@ omschakeling en terugkeer zijn afzonderlijk. Dit dossier verleent geen daarvan.
 De gerichte offlinecontroles toetsen vervanging, ontbrekende bronnen, afwijkende
 eigenaarinvoer, markerdrift, SSH-verwisseling, padinjectie, wijzigingen tijdens
 beoordeling, de gekoppelde kit en het afzonderlijke alleen-lezen toegangspunt.
-De 45 gerichte controles omvatten acht diagnosetests en zes nieuwe bronproeven.
+De 60 gerichte controles omvatten twaalf nieuwe tests rond toegang en overdracht.
 Gebruik voor deze synthetische proeven in de aparte reviewclone:
 
 ~~~sh
@@ -304,7 +361,7 @@ python3 -BIS - <<'PY_CHECKS'
 import os, sys, unittest
 sys.path.insert(0, os.getcwd())
 import test_release07
-suite = unittest.defaultTestLoader.loadTestsFromNames(['test_release07','test_diagnose07','test_review73'])
+suite = unittest.defaultTestLoader.loadTestsFromNames(['test_review74','test_review73','test_diagnose07','test_release07','test_release06.Release06.test_markers_copied_independently_of_logs','test_release06.Release06.test_prepared_executor_receives_history_month_and_flags_in_one_scope','test_release06.Release06.test_explicit_approval_cannot_be_forged_by_empty_proof'])
 raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
 PY_CHECKS
 ~~~

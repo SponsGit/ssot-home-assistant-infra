@@ -20,7 +20,7 @@ check=b.check
 ENVIRONMENTS=('.env', b.PROJECT+'/.env','engine.env')
 VENV=b.PROJECT+'/.venv'
 SPECIAL=('PAUSED','LIVE_APPLY_ENABLED')
-PROTOCOL='DSM07.3'
+PROTOCOL='DSM07.4'
 ENV_KEYS=set("""DATABASE_URL MIGRATION_DATABASE_URL ENTSOE_API_TOKEN RAW_ARCHIVE_ROOT
 LOG_LEVEL ENERGY_PRICE_VAT_RATE REGULATED_TARIFF_REGION_CODE CREG_REIMBURSEMENT_REGION_CODE
 HA_URL HA_BASE_URL HA_TOKEN MQTT_HOST MQTT_PORT MQTT_USERNAME MQTT_PASSWORD
@@ -153,14 +153,19 @@ def config_files(files,policy=None):
     return rows
 
 
-def check_markers(plan):
+def check_markers(plan,retained=None):
     """The reviewed wrappers use existence only. Never enable, repair or remove anything."""
+    if retained is not None:
+        check(c.neighbor_inventory(plan)==retained,'neighbor reference drift')
     for i,(src,_) in enumerate(c.markers(plan)):
         check(src.is_absolute() and src.resolve(strict=True)==src,'marker root')
         permitted={'logs'} if i==0 else {'logs',SPECIAL[1]}
         entries=set()
         with os.scandir(src) as scan:
             for ent in scan:
+                if i==0 and retained and ent.name not in permitted:
+                    check(ent.name!=SPECIAL[0],'active pause')
+                    continue
                 check(ent.name in permitted,'unapproved operational marker')
                 entries.add(ent.name)
                 st=ent.stat(follow_symlinks=False)
@@ -171,6 +176,8 @@ def check_markers(plan):
                           'unsafe operational marker')
         check((i==0 and SPECIAL[0] not in entries) or (i==1 and SPECIAL[1] in entries),
               'approved task marker absent')
+    if retained is not None:
+        check(c.neighbor_inventory(plan)==retained,'neighbor review drift')
     return True
 
 
@@ -220,14 +227,16 @@ def key_matches(path,label,external):
     return derived
 
 
-def public_ssh(files,canonical):
-    import synology as m
-    directory,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
-    check([f.name for f in directory.iterdir()]==[Path(m.HOME).name],'additional SSH access')
-    lines=[x for x in bounded(entry).decode('ascii').splitlines() if x.strip() and not x.startswith('#')]
-    check(len(lines)==1 and hashlib.sha256(public_blob(lines[0])).hexdigest()==canonical['login'],'SSH user authority')
-    check(hashlib.sha256(bounded(files['identity/etc/ssh/sshd_config'][0])).hexdigest()==canonical['server'],
-          'server configuration revision')
+def public_ssh(files,canonical,owner=False):
+    if owner:
+        return owner_gate(files,canonical)
+    # Keep source diagnosis strict even when a primary-only target has been proposed.
+    _,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
+    count=sum(1 for line in bounded(entry).splitlines() if line.strip() and not line.startswith(b'#'))
+    check(count==1,'additional login on current service')
+    owner_only_login(files,canonical)
+    check(count==sum(1 for line in bounded(entry).splitlines()
+                       if line.strip() and not line.startswith(b'#')),'access count drift')
 
 
 def verify_keys(files,anchors):
@@ -319,8 +328,86 @@ def tracked_guard(plan,index):
     remaining=24*1024**2
     for name,pin in selected:
         remaining-=(base/name).lstat().st_size
-        check(remaining>=0 and seed.transfer(base,Path(name))==pin,'protected wrapper drift')
+        check(not (base/name).lstat().st_mode & 0o7000 and remaining>=0 and seed.transfer(base,Path(name))==pin,'protected wrapper drift')
     print('pinned_wrapper_scope',len(selected),'full_legacy_tree=UNPROVEN')
+
+
+# Temporary compatibility profile for the retained source only, pinned to BASE.
+# Canonical modes in the seed, sealed checkout and product reader never change.
+OLD_EXEC=(24,70,84,85,88,89,90,91,92,93,94,102,103)
+
+
+def legacy_modes(index,profile):
+    import synology as m
+    check(profile in ('git','reviewed-python-exec'),'legacy mode policy')
+    if profile=='git':
+        return {}
+    selected=sorted(wrappers(index))
+    check(len(selected)==114 and m.BASE=='b0d63397e2ca4aa2ae836b7be9317eb1d961fa4f','legacy tree identity')
+    override={}
+    for pos in OLD_EXEC:
+        name,pin=selected[pos-1]
+        check(name.endswith('.py') and pin.startswith('F') and b.HEX.fullmatch(pin[1:]),
+              'unexpected executable exception')
+        override[name]='X'+pin[1:]
+    check(len(override)==13,'legacy executable inventory')
+    return override
+
+
+def source_modes(plan,index):
+    """Report one fixed profile only. Reject subsets, content changes and all other permissions."""
+    import seed
+    base=Path(plan['previous'])
+    remaining=24*1024**2
+    changed={}
+    for name,pin in wrappers(index):
+        st=(base/name).lstat()
+        remaining-=st.st_size
+        check(remaining>=0 and not st.st_mode & 0o7000,'legacy input cap or elevated script')
+        actual=seed.transfer(base,Path(name))
+        if actual!=pin:
+            changed[name]=actual
+    if not changed:
+        return 'git'
+    check(changed==legacy_modes(index,'reviewed-python-exec'),'different legacy executables')
+    return 'reviewed-python-exec'
+
+
+def legacy_pin(index,profile):
+    """Separate complete fallback contract. Never feed this inventory to materialize()."""
+    return {**index,**legacy_modes(index,profile)}
+
+
+def owner_only_login(files,canonical):
+    """The source is evidence only. Construct one plain record from the reviewed first identity."""
+    import synology as m
+    directory,entry=b.authorization(files['identity'+b.SSH_AUTH][0])
+    check([f.name for f in directory.iterdir()]==[Path(m.HOME).name],'additional access file')
+    lines=[x for x in bounded(entry).decode('ascii').splitlines() if x.strip() and not x.startswith('#')]
+    check(len(lines) in (1,2) and all(0<len(x)<=8192 and
+          all(ch=='\t' or ch.isprintable() for ch in x) for x in lines),
+          'unexpected authorization shape')
+    check(hashlib.sha256(bounded(files['identity/etc/ssh/sshd_config'][0])).hexdigest()==canonical['server'],
+          'server configuration revision')
+    first=public_blob(lines[0])
+    check(len(first)==51 and first[:19]==b'\0\0\0\x0bssh-ed25519\0\0\0\x20' and
+          hashlib.sha256(first).hexdigest()==canonical['login'],'first login authority')
+    if len(lines)==2:
+        other=public_blob(lines[1])
+        check(other!=first and other[:19]==first[:19] and len(other)==51,'source access inventory drift')
+    # Never copy a comment, key option, second login, or a full authorization directory.
+    return b'ssh-ed25519 '+base64.b64encode(first)+b'\n'
+
+
+def owner_gate(files,canonical):
+    """Later, explicitly approved certification only. The reviewed public pin must also fit the owner."""
+    login=owner_only_login(files,canonical)
+    independent=known_identity('OWNER / verified separate Remote SSH recovery login, primary only')
+    digest=hashlib.sha256(public_blob(login.decode())).digest()
+    check(hmac.compare_digest(independent,'SHA256:'+base64.b64encode(digest).decode().rstrip('=')),
+          'independent primary owner access required')
+    check(read_credential('CONTROL confirmed separate owner access and exclusion of all other logins')==
+          'PRIMARY-ONLY','independent access decision required')
 
 
 def report(label,probe):
@@ -433,7 +520,7 @@ def wrapper_detail(work,index):
         counts[result]+=1
         if result=='mode_only':
             print('permission_ordinal',number,'expected_exec',pin[0]=='X')
-        if result!='exact' and len(differences)<6:
+        if result!='exact' and len(differences)<114:
             differences.append((number,result))
     print('wrappers',counts,'first_ordinals',differences)
     check(counts['exact']==sum(counts.values()),'wrapper differences')
@@ -672,6 +759,10 @@ def private_receipt():
           doc['lock']==rt.recipe_id() and set(doc['provenance'])==set(expected) and
           all(isinstance(v,str) and b.HEX.fullmatch(v) for v in expected.values()),
           'input provenance envelope')
+    check(doc.get('legacy_modes') in ('git','reviewed-python-exec') and 'retained' in doc
+          and (doc['retained'] is None or
+               (isinstance(doc['retained'],str) and b.HEX.fullmatch(doc['retained']))),
+          'owner scope record')
     check(doc['provenance'][VENV] in ('trusted-prior','independent-build'),'Python provenance')
     return doc
 
@@ -711,13 +802,24 @@ def approve_set(plan,canonical,index):
             prior=None
     trusted=prior['files'] if prior else {}
     names={str(f.relative_to(old)):f for f,_ in c.markers(plan)}
+    retained=c.neighbor_inventory(plan)
+    modes=source_modes(plan,index) if index else 'git'
+    if retained:
+        check(read_credential('CONTROL-approved task 10 scope, ten siblings left in place')=='RETAIN-TEN',
+              'explicit retention decision required')
+    if modes!='git':
+        check(read_credential('CONTROL-reviewed 13 old Python executable bits, fallback only')=='LEGACY-13',
+              'explicit fallback decision required')
     def capture():
         result={}
         for name,(path,kind) in files.items():
             if name!=VENV:
                 result[name]=c.snapshot(path,purpose=kind)
         for key,node in names.items():
-            result[key]=c.snapshot(node,purpose='flag',skip=('logs',),budget=1024**2)
+            if retained and node==next(c.markers(plan))[0]:
+                result[key]=c.projected_pause(plan,retained)
+            else:
+                result[key]=c.snapshot(node,purpose='flag',skip=('logs',),budget=1024**2)
         return result
 
     active=files[VENV][0]
@@ -730,11 +832,11 @@ def approve_set(plan,canonical,index):
         check(b.nonoverlap(active,verified),'shared Python root')
         python=runtime_receipt()
         runtime_origin='independent-build'
-    tracked_guard(plan,index)
+    tracked_guard(plan,legacy_pin(index,modes))
     before=capture()
     # Do not let a value read for review validate different bytes at the same path.
-    check_markers(plan)
-    public_ssh(files,canonical)
+    check_markers(plan,retained)
+    public_ssh(files,canonical,owner=True)
     verify_config_by_source(files,prior)
     def pick(key):
         if before[key]==trusted.get(key):
@@ -746,13 +848,15 @@ def approve_set(plan,canonical,index):
                  'operations-contract' if key in names else
                  'reviewed-infra' if key in ('identity/etc/ssh/sshd_config','identity'+b.SSH_AUTH) else
                  'external-public-pin') for key,wanted in before.items()}
-    tracked_guard(plan,index)
-    check_markers(plan)
+    tracked_guard(plan,legacy_pin(index,modes))
+    check_markers(plan,retained)
     check(before==capture(),'private input changed during owner verification')
+    if 'identity'+b.SSH_AUTH in files:
+        provenance['identity'+b.SSH_AUTH]='pinned-primary-only'
     before[VENV]=python
     provenance[VENV]=runtime_origin
     return dict(version=PROTOCOL,baseline=m.BASE,infra=INFRA_PIN,lock=rt.recipe_id(),
-                files=before,provenance=provenance)
+                files=before,provenance=provenance,retained=retained,legacy_modes=modes)
 
 
 def certify(index,canonical):
@@ -816,16 +920,20 @@ def abi_probe(row):
 def check_receipt_and_drift(plan):
     import synology as m
     prior=Path(plan['previous'])
-    check_markers(plan)
     files=c.sources(plan)
     check(any(name.endswith('_key') for name in files),'missing server pin')
     doc=private_receipt()
+    check_markers(plan,doc.get('retained'))
+    tracked_guard(plan,legacy_pin(m.RELEASE_INPUTS,doc.get('legacy_modes','git')))
     groups={str(source.relative_to(prior)) for source,_ in c.markers(plan)}
     check(set(doc['files'])==set(files)|groups,'identity source inventory drift')
     # Re-check public authorities and the human-readable contract as well as file integrity.
-    public_ssh(files,GITHUB)
+    check(doc['provenance']['identity'+b.SSH_AUTH]=='pinned-primary-only',
+          'primary-only owner authorization missing')
+    owner_only_login(files,GITHUB)
     config_files(files)
     check(all(doc['provenance'][k]=='trusted-prior' or
+          (k=='identity'+b.SSH_AUTH and doc['provenance'][k]=='pinned-primary-only') or
           (k in ENVIRONMENTS and doc['provenance'][k]=='new-owner-validation') or
           (k in groups and doc['provenance'][k]=='operations-contract') or
           (k==VENV and doc['provenance'][k]=='independent-build') or
