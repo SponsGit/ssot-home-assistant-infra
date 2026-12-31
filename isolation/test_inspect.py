@@ -54,7 +54,7 @@ class InspectMetadata(unittest.TestCase):
     def test_projected_cli_only(self):
         def fake(*args):
             payload=self.execute(args)
-            return '\n'.join(payload+['END05'])
+            return render(args,payload)
         with patch.object(m,'engine',side_effect=fake):
             row=m.inspect(self.service)
         self.assertFalse(any(c in self.actions for c in ('exec','update','start')))
@@ -66,7 +66,7 @@ class InspectMetadata(unittest.TestCase):
         def fake(*args):
             if args[0]=='inspect' and 'HostConfig.Memory' in args[args.index('--format')+1]:
                 raise m.Hold('engine template refusal')
-            return '\n'.join(self.execute(args)+['END05'])
+            return render(args,self.execute(args))
         with patch.object(m,'engine',side_effect=fake):
             with self.assertRaises(b.Hold) as err:
                 m.inspect(self.service)
@@ -98,7 +98,7 @@ class InspectMetadata(unittest.TestCase):
             answer=self.execute(args)
             if args[0]=='image' and 'Cmd' in args[args.index('--format')+1]:
                 answer[1]=json.dumps(['unexpected'])
-            return '\n'.join(answer+['END05'])
+            return render(args,answer)
         with patch.object(m,'engine',side_effect=template):
             with self.assertRaises(b.Hold):
                 m.inspect(self.service)
@@ -107,7 +107,7 @@ class InspectMetadata(unittest.TestCase):
         def packet(*args):
             if 'HostConfig.Memory' in args[args.index('--format')+1]:
                 return ''
-            return '\n'.join(self.execute(args)+['END05'])
+            return render(args,self.execute(args))
         with patch.object(m,'engine',side_effect=packet):
             with self.assertRaises(b.Hold):
                 m.inspect(self.service)
@@ -119,7 +119,7 @@ class InspectMetadata(unittest.TestCase):
                 called.append(1)
                 if len(called)==1:
                     raise m.Hold('engine inspect field error')
-            return '\n'.join(self.execute(args)+['END05'])
+            return render(args,self.execute(args))
         with patch.object(m,'engine',side_effect=redirect):
             m.inspect(self.service)
         self.assertEqual(len(called),2)
@@ -135,3 +135,37 @@ class InspectMetadata(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+def render(args, payload):
+    # Docker copies the literal text after each Go action verbatim.
+    template=args[args.index('--format')+1]
+    suffix=template.rsplit('}}',1)[1]
+    assert suffix.endswith('END05')
+    sep=suffix[:-len('END05')]
+    assert len(template.split(sep))==len(payload)+1
+    return sep.join(payload+['END05'])
+
+
+class DsmLiteralFrame(unittest.TestCase):
+    def test_literal_template(self):
+        fixture=InspectMetadata()
+        fixture.setUp()
+        def fake(*args):
+            return render(args,fixture.execute(args))
+        with patch.object(m,'engine',side_effect=fake):
+            self.assertEqual(m.inspect(fixture.service)['id'],fixture.oid)
+
+    def test_empty_and_escaped(self):
+        data=['',json.dumps(['a\nb | c']),'']
+        with patch.object(m,'engine',side_effect=lambda *a: render(a,data)):
+            self.assertEqual(m.fields('container','demo','identity',['{{.Id}}']*3),data)
+
+    def test_reject_ambiguous_or_partial(self):
+        for value in ('private'+m.FIELD_SEP+'extra','private'):
+            def fake(*args):
+                result=render(args,[value])
+                return result if 'extra' in value else result[:-1]
+            with patch.object(m,'engine',side_effect=fake):
+                with self.assertRaisesRegex(m.Hold,'^identity framing'):
+                    m.fields('container','demo','identity',['{{.Id}}'])

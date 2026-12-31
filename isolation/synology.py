@@ -88,13 +88,17 @@ def health_cmd():
 
 # Each group is one allowlisted projection. The Docker client receives a short
 # format. No host configuration object, logs or complete Env field are dumped.
+FIELD_SEP='#DSM05#'
+
+
 def fields(kind,selector,group,formats):
     check(kind in ('container','image') and (b.valid_name(selector) or b.HEX.fullmatch(selector)
           or re.fullmatch('sha256:[0-9a-f]{64}',selector)),'unsafe service selector')
-    # json escapes embedded newlines in commands and health tests. The final
+    # Docker copies literal text between actions. Avoid escape processing.
+    # A delimiter inside a value fails the field count check. The final
     # marker preserves a last empty scalar even with CLI whitespace trimming.
     def project(fragments):
-        template='\\n'.join(fragments+['END05'])
+        template=FIELD_SEP.join(fragments+['END05'])
         if kind=='container':
             return engine('inspect','--type=container','--format',template,selector)
         return engine('image','inspect','--format',template,selector)
@@ -109,7 +113,7 @@ def fields(kind,selector,group,formats):
             answer=project(alternate)
         except Hold as second:
             raise Hold(group+' cpu_alias: '+str(second)) from None
-    values=answer.splitlines()
+    values=answer.split(FIELD_SEP)
     check(len(values)==len(formats)+1 and values[-1]=='END05',group+' framing')
     return values[:-1]
 
@@ -269,7 +273,7 @@ def report():
     import pwd
     check(os.geteuid()==0,'host privilege')
     data={}
-    print('DSM05-M1 baseline',BASE[:8],'host_python',sys.version_info[:2])
+    print('DSM05-M2 baseline',BASE[:8],'host_python',sys.version_info[:2])
     print('target', 'occupied' if os.path.lexists(TREE) else 'unused',
           'available_mib',shutil.disk_usage(TREE.parent).free//1048576)
     try:
