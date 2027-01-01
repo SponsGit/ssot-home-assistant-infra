@@ -14,6 +14,15 @@ De persistente Synology-checkout is de build- en uitvoeringscontext:
 Imagebuilds, containeracties, rollback en cleanup vereisen afzonderlijke
 expliciete toestemming.
 
+## Productie-isolatie bij oplevering
+
+Volg vóór iedere voorbereiding de [Git- en opslaggrens](PRODUCTION_GIT_BOUNDARY.md).
+Het gedeelde pad blijft bestemd voor de bestaande DSM-uitvoering.
+Gebruik voor ontwikkeling per lane een onafhankelijke clone rechtstreeks
+vanaf GitHub. De historische launcher met brede schrijfbare koppeling en
+verwijderstap is uitgesloten van deze overdracht. Iedere wijziging aan
+hostrechten, bindmounts of de container vereist afzonderlijke toestemming.
+
 ## Repositorypreflight
 
 Controleer vóór wijzigingen:
