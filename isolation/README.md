@@ -1,10 +1,12 @@
 # DSM Git isolation • select the actual release
 
-**[RELEASE-08 • DSM08.1 • operator card](RELEASE_08.md) • RELEASE_HOLD**
+**[RELEASE-10 · DSM10.1 · actuele herstelkaart](RELEASE_10.md) · RELEASE_HOLD**
 
-The private candidate retains both approved logins and binds their exact order.
-Keep the independent owner gate. Only the isolated rehearsal is in scope.
-Earlier operational instructions are historical.
+De bron voor beide nieuwe Python-bomen is de onafhankelijk opgebouwde omgeving.
+Start geen oorspronkelijke container als herstel. Bij actuele datadrift geldt
+uitsluitend de bevroren, onafhankelijk beoordeelde route. De eerdere procedure
+met historisch Python-bewijs is vervallen. Oudere instructies hieronder zijn
+uitsluitend historisch.
 
 # Synology release isolation • HOLD • operator copy for a later approved window
 

@@ -286,10 +286,13 @@ class PerSource(unittest.TestCase):
         with patch.object(c,'sources',return_value=self.files),patch.object(e,'tracked_guard'), \
              patch.object(e,'public_ssh'),patch.object(e,'verify_keys'), \
              patch.object(c,'validate_python'),patch.object(e,'read_credential',return_value='PRIOR'), \
-             patch.object(e,'legacy_proof',return_value={'files':trusted}),patch.object(m,'engine') as engine:
+             patch.object(e,'legacy_proof',return_value={'files':trusted}), \
+             patch.object(e,'protected_python',return_value=self.root/'offline'), \
+             patch.object(e,'runtime_receipt',return_value='e'*64),patch.object(m,'engine') as engine:
             proof=e.approve_set(self.plan,{}, {})
-            self.assertEqual(proof['provenance'][e.VENV],'trusted-prior')
-            self.assertEqual(proof['files'][e.VENV],trusted[e.VENV])
+            self.assertEqual(proof['provenance'][e.VENV],'independent-build')
+            self.assertEqual(proof['files'][e.VENV],'e'*64)
+            self.assertNotEqual(proof['files'][e.VENV],trusted[e.VENV])
             self.assertEqual(len(proof['files']),len(trusted)+2)
             engine.assert_not_called()
             self.pause.touch()

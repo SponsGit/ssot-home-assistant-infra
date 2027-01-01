@@ -442,6 +442,7 @@ def periods(prev):
 
 
 def bindings(plan,role):
+    import recovery10 as rescue
     result={str(CODE):(str(CHECKOUT),False)}
 
     def bind(sub,source,rw=False):
@@ -449,6 +450,10 @@ def bindings(plan,role):
 
     for sub in ('.env',APP+'/.env',APP+'/.venv'):
         bind(sub,c.private(TREE,sub))
+    if plan.get('cold_slot'):
+        key=str(CODE/ev.VENV)
+        check(result[key]==(str(c.private(TREE,ev.VENV)),False),'Python bind scope')
+        result[key]=(str(rescue.RUNTIME),False)
     if role=='executor':
         for target,(src,_) in plan['roles'][role]['base']['mounts'].items():
             if target!=str(CODE):
@@ -794,16 +799,17 @@ def protected_call(plan,role,phase,*args):
         check(args[-1]==spec['image'] and args[1:3]==('--name',spec['candidate']),
               'creation identity')
     elif args[0] in ('rename','stop','start','update'):
-        check(phase in ('switch','rollback'),'lifecycle scope')
+        check(phase=='switch','forward lifecycle only')
         if role=='executor' and args[0]=='update' and args[1]=='--restart=no':
             current=inspect(args[-1])
-            check(quiet(current,LIVE if phase=='rollback' else Path(plan['previous'])),'active task')
+            check(quiet(current,Path(plan['previous'])),'active task')
         if role=='executor' and args[0]=='stop':
-            check(quiet(inspect(args[-1]),LIVE if phase=='rollback' else Path(plan['previous'])),'writer at stop')
+            check(quiet(inspect(args[-1]),Path(plan['previous'])),'writer at stop')
         if args[0]=='start' and role=='executor' and phase=='switch':
             check(month_now()==plan['month'],'UTC turnover before candidate start')
         if args[0]=='start':
-            other=spec['old'] if args[-1]!=spec['old'] else pinned_id(role)
+            check(args[-1]==pinned_id(role) and args[-1]!=spec['old'],'candidate start only')
+            other=spec['old']
             if args[-1]!=spec['old']:
                 compare(plan,role,inspect(args[-1]),False)
             check(inspect(other)['state'] in ('created','exited') and inspect(other)['policy']=='no',
@@ -812,13 +818,12 @@ def protected_call(plan,role,phase,*args):
         raise Hold('unknown engine transition')
     if args[0]=='start':
         if phase=='switch':
-            check(args[-1]==pinned_id(role),'unrecognized new writer')
+            check(args[-1]==pinned_id(role) and args[-1]!=spec['old'],'unrecognized new writer')
             c.migrate(plan,role)
             c.verify(plan)
             c.confirm_transfer(plan,role)
         else:
-            check(args[-1]==spec['old'],'unrecognized rollback writer')
-            c.rollback_inputs(plan,role)
+            raise Hold('legacy restart forbidden')
     return engine(*args)
 
 
@@ -848,18 +853,22 @@ def ready(plan,role,cid):
 
 
 def perform(plan,phase,role):
+    import recovery10 as rescue
     spec=plan['roles'][role]
-    other_id=None if phase=='prepare' else pinned_id(role)
     prior=Path(plan['previous'])
-    if phase!='rollback':
-        c.verify(plan)
+    check(not plan.get('cold_slot'),'untrusted recovery profile')
+    if phase in rescue.ACTIONS:
+        return rescue.dispatch(plan,role,phase)
+    check(phase in ('prepare','verify','validate','switch'),'legacy reactivation disabled')
+    other_id=None if phase=='prepare' else pinned_id(role)
+    c.verify(plan)
     if phase=='validate':
         ready(plan,role,other_id)
         return
     if phase=='switch':
         month_ready(plan)
-        # A rebuilt target must never silently bless a modified fallback.
-        ev.permit_legacy(plan)
+        # Require a separate, sealed recovery writer before the first stop.
+        rescue.armed(plan)
         ev.check_markers(plan,ev.private_receipt().get("retained"))
         c.same_flags(plan)
         if role=='executor':
@@ -889,18 +898,12 @@ def perform(plan,phase,role):
             check(next_row['id']==current['id'] and next_row['pid']==current['pid']
                   and next_row['state']=='running','executor changed while waiting')
             check(quiet(next_row,prior),'writer started')
-    if phase=='rollback':
-        ev.permit_legacy(plan)
-        c.reverse_order(plan,role)
-        check(inspect(spec['old'])['image']==spec['image'],'fallback image drift')
     outcome=b.handoff(plan,role,phase,other_id,
                       lambda *args:protected_call(plan,role,phase,*args),
                       inspect,mounts_ready,compare,launch)
     if phase=='prepare':
         save(CONTROL/(role+'.json'),dict(id=outcome,sha=BASE))
         outcome='CANDIDATE_STOPPED'
-    if phase=='rollback' and not (CONTROL/(role+'.returned')).exists():
-        save(CONTROL/(role+'.returned'),dict(original=True))
     print(role,outcome)
 
 
@@ -917,6 +920,7 @@ def gating(plan):
 
 
 def gate_status(plan):
+    import recovery10 as rescue
     for role,svc in plan['roles'].items():
         old=inspect(svc['old'])
         compare(plan,role,old,True)
@@ -926,10 +930,14 @@ def gate_status(plan):
             print(role,'replacement',active['state'],active['policy'],active['health'],
                   'primary_name',active['name']==svc['name'],'restarts',active['restarts'])
             check(not (active['state']==old['state']=='running'),'simultaneous consumers')
+            if rescue.path(role).exists():
+                standby=rescue.row(plan,role,'standby')
+                check(sum(x['state']=='running' for x in (old,active,standby))<=1,'multiple service owners')
+                print(role,'recovery',standby['state'],standby['policy'],standby['health'])
 
 
 def authorize(action,role,permission):
-    check(action in ('probe','status','validate') or permission==
+    check(action in ('probe','status','validate','check-recovery') or permission==
           (action if not role else action+'-'+role),'separate owner approval required')
 
 
@@ -937,8 +945,12 @@ RELEASE_INPUTS={}
 
 
 def dispatch(argv,index):
+    import recovery10 as rescue
     global RELEASE_INPUTS
     RELEASE_INPUTS=index
+    if len(argv)==2 and argv[0]=='recovery-proof':
+        rescue.reference(Path(argv[1]))
+        return
     if argv in (['evidence'],['diagnose']):
         check(sys.version_info>=(3,8) and ENGINE and os.path.exists('/proc/self/status'),'read-only DSM interpreter or engine')
         action=ev.diagnose if argv==["diagnose"] else ev.evidence
@@ -961,7 +973,7 @@ def dispatch(argv,index):
         print('PRIVATE_REFERENCE_ONLY')
         return
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['probe','stage','status','prepare','verify','switch','validate','rollback'])
+    parser.add_argument('action',choices=['probe','stage','status','prepare','verify','switch','validate',*rescue.ACTIONS])
     parser.add_argument('role',choices=b.ROLES,nargs='?')
     parser.add_argument('--approve')
     args=parser.parse_args(argv)

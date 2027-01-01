@@ -13,8 +13,8 @@ import seed
 import synology
 
 SOURCE=Path.home()/synology.GIT_SOURCE
-PACKAGE=Path.home()/('dsm08-01-'+seed.PIN[:8]+'.py')
-PARTS=('boundary','seed','provenance','runtime07','custody','evidence','synology')
+PACKAGE=Path.home()/('dsm10-01-'+seed.PIN[:8]+'.py')
+PARTS=('boundary','seed','provenance','runtime07','custody','evidence','synology','recovery10')
 
 
 def github_policy():
@@ -70,12 +70,12 @@ def render(index,reviewed=None):
     encoded=base64.b64encode(zlib.compress(payload,1))
     return ("""import sys,types,json,zlib,base64
 sources,hashes,origin=json.loads(zlib.decompress(base64.b64decode(EMBEDDED)))
-for name in ('boundary','seed','provenance','runtime07','custody','evidence','synology'):
+for name in ('boundary','seed','provenance','runtime07','custody','evidence','synology','recovery10'):
     module=types.ModuleType(name)
     sys.modules[name]=module
     exec(compile(sources[name],name+'.py','exec'),module.__dict__)
 sys.modules['evidence'].GITHUB=origin
-raise SystemExit(module.main(sys.argv[1:],hashes))
+raise SystemExit(sys.modules['synology'].main(sys.argv[1:],hashes))
 """.replace('EMBEDDED',repr(encoded))).encode()
 
 

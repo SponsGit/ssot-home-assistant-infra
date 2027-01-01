@@ -9,7 +9,7 @@ from pathlib import Path
 import boundary as b
 
 check = b.check
-VERSION = 'DSM07.5'
+VERSION = 'DSM10.1'
 LIMIT = 384 * 1024 * 1024
 MAX_FILES = 24000
 
@@ -414,7 +414,7 @@ def same_flags(plan):
 
 def seal_roots():
     import synology as m
-    return (m.CHECKOUT,m.TREE/'private',m.TREE/'history',m.TREE/'markers')
+    return (m.CHECKOUT,m.TREE/'private',m.TREE/'history',m.TREE/'markers',m.TREE/'recovery')
 
 
 def home_proof(plan):
@@ -441,7 +441,7 @@ def validate_mounts(plan):
     entries=list(mount_roots())
     no_redirect(m.TREE,entries)
     anchor(m.CONTROL)
-    for section in (m.TREE/'private',m.LIVE,m.TREE/'history',m.TREE/'markers'):
+    for section in (m.TREE/'private',m.LIVE,m.TREE/'history',m.TREE/'markers',m.TREE/'recovery'):
         anchor(section)
     for item in (m.CHECKOUT,m.LIVE):
         check(item.stat().st_dev==m.TREE.stat().st_dev,'foreign release device')
@@ -490,6 +490,12 @@ def audit_engine(plan):
     for role in b.ROLES:
         if plan and (m.CONTROL/(role+'.json')).exists():
             allowed[m.pinned_id(role)]=m.bindings(plan,role)
+        if plan:
+            import recovery10
+            if os.path.lexists(recovery10.path(role)):
+                key=recovery10.reserved(plan,role)
+                check(key not in allowed,'duplicate recovery identity')
+                allowed[key]=m.bindings(recovery10.profile(plan,role),role)
     for oid in ids:
         out=m.engine('inspect','--type=container','--format',
                      '{{.HostConfig.Privileged}}|{{json .Mounts}}',oid)
@@ -568,6 +574,8 @@ def provision(plan):
     anchor(m.TREE)
     private_root=m.TREE/'private'
     private_root.mkdir(mode=0o700)
+    import recovery10
+    recovery10.provision()
     check_inputs(plan,True)
     archive_copy(plan)
     copy_flags(plan)

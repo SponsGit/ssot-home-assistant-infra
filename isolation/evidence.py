@@ -20,7 +20,7 @@ check=b.check
 ENVIRONMENTS=('.env', b.PROJECT+'/.env','engine.env')
 VENV=b.PROJECT+'/.venv'
 SPECIAL=('PAUSED','LIVE_APPLY_ENABLED')
-PROTOCOL='DSM08.1'
+PROTOCOL='DSM10.1'
 ENV_KEYS=set("""DATABASE_URL MIGRATION_DATABASE_URL ENTSOE_API_TOKEN RAW_ARCHIVE_ROOT
 LOG_LEVEL ENERGY_PRICE_VAT_RATE REGULATED_TARIFF_REGION_CODE CREG_REIMBURSEMENT_REGION_CODE
 HA_URL HA_BASE_URL HA_TOKEN MQTT_HOST MQTT_PORT MQTT_USERNAME MQTT_PASSWORD
@@ -818,7 +818,7 @@ def private_receipt():
           'owner scope record')
     if 'identity'+b.SSH_AUTH in expected:
         check(doc['provenance']['identity'+b.SSH_AUTH]==scope(GITHUB),'approval/login profile mismatch')
-    check(doc['provenance'][VENV] in ('trusted-prior','independent-build'),'Python provenance')
+    check(doc['provenance'][VENV]=='independent-build','Python provenance')
     return doc
 
 
@@ -880,15 +880,11 @@ def approve_set(plan,canonical,index):
         return result
 
     active=files[VENV][0]
-    if VENV in trusted and trusted[VENV]==c.snapshot(active,purpose='venv'):
-        c.validate_python(active)
-        python=trusted[VENV]
-        runtime_origin='trusted-prior'
-    else:
-        verified=protected_python()
-        check(b.nonoverlap(active,verified),'shared Python root')
-        python=runtime_receipt()
-        runtime_origin='independent-build'
+    # Both slots are independent of every byte of the live legacy interpreter.
+    verified=protected_python()
+    check(b.nonoverlap(active,verified),'shared Python root')
+    python=runtime_receipt()
+    runtime_origin='independent-build'
     tracked_guard(plan,legacy_pin(index,modes))
     before=capture()
     # Do not let a value read for review validate different bytes at the same path.
