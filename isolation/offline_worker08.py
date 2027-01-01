@@ -99,6 +99,43 @@ def close_bootstrap(paths):
     check(expected not in paths,'duplicate review bootstrap')
 
 
+class Totals:
+    def __init__(self):
+        self.passed=self.skipped=self.failed=self.collected=0
+        self.errors=0
+    def pytest_collectreport(self,report):
+        if not report.failed:
+            return
+        self.errors+=1
+        if self.errors>4:
+            return
+        name=Path(report.nodeid).name
+        case=CASES.index(name)+1 if name in CASES else 0
+        crash=getattr(report.longrepr,'reprcrash',None)
+        line=getattr(crash,'lineno',0)
+        if type(line)!=int or not 0<line<=99999:
+            line=0
+        msg=str(getattr(crash,'message',''))
+        kind=next((k for k in ('FileNotFoundError','ModuleNotFoundError','ImportError',
+                  'PermissionError','SyntaxError','ValueError','AssertionError','OSError',
+                  'TypeError','RuntimeError','KeyError','AttributeError')
+                  if msg.startswith((k+':','E   '+k+':'))),'other')
+        origin=Path(str(getattr(crash,'path',''))).name
+        if origin!=CONSOLE and origin not in CASES and origin!='sync_home_charging_sessions_from_allocation.py':
+            origin='dependency'
+        print('COLLECTION_ERROR case',case,'origin',origin,'line',line,'kind',kind,
+              file=sys.__stdout__,flush=True)
+    def pytest_runtest_logreport(self,report):
+        if report.when=='call' and report.passed:
+            self.passed+=1
+        if report.skipped:
+            self.skipped+=1
+        if report.failed:
+            self.failed+=1
+    def pytest_collection_finish(self,session):
+        self.collected=len(session.items)
+
+
 def candidate():
     close_bootstrap(sys.path)
     sandbox()
@@ -144,29 +181,18 @@ def candidate():
     # Test libraries are introduced after the import gate and never touch the measured environment.
     sys.path.append(str(SRC/'test-only'))
     import pytest
-    class Totals:
-        def __init__(self):
-            self.passed=self.skipped=self.failed=self.collected=0
-        def pytest_runtest_logreport(self,report):
-            if report.when=='call' and report.passed:
-                self.passed+=1
-            if report.skipped:
-                self.skipped+=1
-            if report.failed:
-                self.failed+=1
-        def pytest_collection_finish(self,session):
-            self.collected=len(session.items)
     counter=Totals()
     os.chdir(PROJECT)
     approved=[PROJECT/'tests'/name for name in CASES]
     check(len(approved)==17 and all(path.is_file() and path.resolve()==path for path in approved),'test set')
-    log=io.StringIO()
-    with contextlib.redirect_stderr(log),contextlib.redirect_stdout(log):
+    log=open(os.devnull,'w')
+    with log,contextlib.redirect_stderr(log),contextlib.redirect_stdout(log):
         rc=pytest.main(['-q','-o','addopts=','-p','no:cacheprovider','--disable-warnings','--tb=no',
                         '--maxfail=4']+[str(p) for p in approved],plugins=[counter])
+    print('PYTEST_EXIT',int(rc),'collection_errors',counter.errors,flush=True)
     print('APPLICATION collected',counter.collected,'passed',counter.passed,
           'skipped',counter.skipped,'failed',counter.failed,flush=True)
-    check(rc==0 and counter.passed>=200 and counter.failed==0 and
+    check(rc==0 and counter.errors==0 and counter.passed>=200 and counter.failed==0 and
           counter.skipped==0 and counter.collected==counter.passed,'application acceptance')
     check(proof==c.snapshot(ENV,purpose='venv'),'candidate changed by import or test')
     print('APPLICATION=PASS LOCK_AFTER=PASS',flush=True)

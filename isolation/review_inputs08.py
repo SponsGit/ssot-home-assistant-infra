@@ -33,6 +33,25 @@ def roots(output):
         (output/area).mkdir()
 
 
+def review_config(data):
+    import re
+    keys=(b'recently_closed_max_age_hours',b'active_charger_power_threshold_w',
+          b'signal_correlation_window_seconds')
+    lines=data.splitlines()
+    check(lines.count(b'live_processing:')==1,'policy section')
+    result=[b'live_processing:']
+    for row in lines[lines.index(result[0])+1:]:
+        if not row.strip() or row.lstrip().startswith(b'#'):
+            continue
+        if not row.startswith(b' '):
+            break
+        match=re.fullmatch(rb'  ([a-z_]+): +([0-9]{1,8}) *(?:#.*)?',row)
+        check(match and match[1] in keys,'policy shape')
+        result.append(b'  '+match[1]+b': '+match[2])
+    check(sorted(row.strip().split(b':')[0] for row in result[1:])==sorted(keys),'policy fields')
+    return b'\n'.join(result)+b'\n'
+
+
 def load_source(src,out):
     def git(*args):
         return subprocess.check_output(['/usr/bin/git','--no-optional-locks','--no-replace-objects',
@@ -52,6 +71,9 @@ def load_source(src,out):
             if rel.relative_to('.venv').as_posix() not in starter:
                 continue
             path=out/'payload'/'seed'/name
+        elif rel.as_posix()=='configs/charging.yaml':
+            check(mode in (b'100644',b'100755'),'runtime policy mode')
+            path=out/'app'/rel
         elif (rel.parts[0] in ('src','tests','scripts') and rel.suffix in ('.py','.sh','.toml','.xml','.yaml')
               or rel.as_posix()=='pyproject.toml'):
             path=out/'app'/rel
@@ -72,6 +94,8 @@ def load_source(src,out):
             data=reader.stdout.read(int(info[2]))
             check(reader.stdout.read(1)==b'\n' and
                   hashlib.sha1(b'blob '+info[2]+b'\0'+data).hexdigest().encode()==oid,'Git content')
+            if path==out/'app/configs/charging.yaml':
+                data=review_config(data)
             path.parent.mkdir(parents=True,exist_ok=True)
             if mode==b'120000':
                 link=data.decode()
@@ -85,6 +109,7 @@ def load_source(src,out):
                     picked[name]=('X' if mode==b'100755' else 'F')+hashlib.sha256(data).hexdigest()
         reader.stdin.close()
         check(reader.wait(timeout=15)==0 and len(picked)==7,'Git submanifest')
+    check((out/'app/configs/charging.yaml').is_file(),'missing test policy')
     for item in test.CASES:
         check((out/'app/tests'/item).is_file(),'test not at approved pin')
     check((out/'app/src').is_dir() and not (out/'app/.venv').exists(),'fresh source export')
