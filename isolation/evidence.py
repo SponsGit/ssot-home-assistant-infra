@@ -593,7 +593,7 @@ def config_detail(files):
         print('ha_reference_missing')
     if {'MQTT_USERNAME','MQTT_PASSWORD'}<=set(project)&set(broker):
         if all(project[key]!=broker[key] for key in ('MQTT_USERNAME','MQTT_PASSWORD')):
-            print('distinct_accounts=INDEPENDENT_APPROVAL_REQUIRED')
+            print('distinct_accounts=SEPARATE_SERVICE_ACCOUNTS')
     for key in ('MQTT_HOST','MQTT_PORT'):
         if key in project and project[key]!=broker.get(key,'1883' if key=='MQTT_PORT' else None):
             print('broker_conflict',key)
@@ -704,7 +704,7 @@ def evidence(index,canonical):
         group('existing_proof_coverage',lambda:legacy_coverage(work,historical))
     else:
         print('independent_receipt','NOT_FOUND_IN_APPROVAL_AREA')
-    check_labels={'owner':locations()[0]/'release07.json','independent_runtime':locations()[0]/'runtime.json'}
+    check_labels={'owner':locations()[0]/CERTIFICATE,'independent_runtime':locations()[0]/'runtime.json'}
     for label,entry in check_labels.items():
         if os.path.lexists(entry):
             group(label,lambda:private_receipt() if label=='owner' else protected_python())
@@ -800,7 +800,8 @@ def private_receipt():
     """Only operator-controlled per-source evidence may authorize an input."""
     import synology as m
     folder,_=locations()
-    path=folder/'release07.json'
+    path=folder/CERTIFICATE
+    check(not os.path.lexists(folder/'release07.json'),'old approval already exists')
     check(os.path.lexists(path),'owner anchor missing')
     c.anchor(folder)
     c.no_redirect(folder,list(c.mount_roots()))
@@ -819,6 +820,7 @@ def private_receipt():
     if 'identity'+b.SSH_AUTH in expected:
         check(doc['provenance']['identity'+b.SSH_AUTH]==scope(GITHUB),'approval/login profile mismatch')
     check(doc['provenance'][VENV]=='independent-build','Python provenance')
+    admission(doc)
     return doc
 
 
@@ -843,30 +845,186 @@ def permit_legacy(plan=None):
           'legacy Python needs independently authenticated recovery')
 
 
+# RELEASE-12 changes only the owner ceremony. Keep DSM10.1's runtime/ledger protocol.
+ADOPTION='owner-adopted-current-state'
+CERTIFICATE='release12.json'
+SCOPE='SSOT-CHARGING-RELEASE-12'
+APPROVED='DSM10.2'
+
+
+def owner_decision():
+    import getpass
+    import warnings
+    check(sys.stderr.isatty() and os.path.exists('/dev/tty'),'owner tty required')
+    print('CONTROL RETAIN-TEN LEGACY-13 BOTH_APPROVED SEPARATE_DSM_ACCESS',file=sys.stderr)
+    print('Accept only the existing local database, HA, API and broker accounts and both SSH accesses.',file=sys.stderr)
+    print('Confirm current operations and separate DSM access. Reject any known reference conflict.',file=sys.stderr)
+    print('Confirm working local DB, HA, API and broker accounts; both SSH logins and DSM rescue. Stop on conflict.',
+          file=sys.stderr)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error',getpass.GetPassWarning)
+        decision=getpass.getpass('Adopt current reviewed inputs without historical assurance. Type ADOPT-CURRENT: ')
+    check(decision=='ADOPT-CURRENT','explicit owner adoption absent')
+
+
+def local_route(host):
+    """No DNS, redirects or credential-bearing probes."""
+    import ipaddress
+    check(host and host.isascii() and len(host)<=253,'local route required')
+    try:
+        ip=ipaddress.ip_address(host)
+    except ValueError:
+        check(not re.fullmatch(r'[0-9.]+',host) and
+              all(re.fullmatch(r'[a-z0-9_][a-z0-9_-]{0,62}',part) for part in host.lower().split('.'))
+              and ('.' not in host or host.lower().endswith(('.local','.lan','.home.arpa','.internal'))),
+              'unreviewed name scope')
+        return
+    check(any(ip in ipaddress.ip_network(block) for block in
+              ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','fc00::/7')),'unexpected remote address')
+
+
+def route_contract(rows):
+    contracts(rows)
+    root,app,broker=(rows[name] for name in ENVIRONMENTS)
+    pair={'MQTT_USERNAME','MQTT_PASSWORD'}
+    check(not set(root)&pair or pair<=set(root),'incomplete root broker pair')
+    for key in ('MQTT_HOST','MQTT_PORT','MIGRATION_DATABASE_URL'):
+        if key in root:
+            target=app if key.endswith('DATABASE_URL') else broker
+            check(root[key]==target.get(key,'1883' if key=='MQTT_PORT' else None),
+                  'root route conflict')
+    if pair<=set(root):
+        for other in (app,broker):
+            if pair<=set(other):
+                check((root['MQTT_USERNAME']==other['MQTT_USERNAME'])==
+                      (root['MQTT_PASSWORD']==other['MQTT_PASSWORD']),'mixed root service account')
+    for group in (root,app):
+        for key in ('DATABASE_URL','MIGRATION_DATABASE_URL','HA_URL','HA_BASE_URL'):
+            if key not in group:
+                continue
+            url=urlsplit(group[key])
+            local_route(url.hostname)
+            check(not url.fragment,'route fragment')
+            if key.endswith('DATABASE_URL'):
+                check(url.username and url.password and url.port!=0,'database access scope')
+    aliases={(urlsplit(d[k]).scheme,urlsplit(d[k]).hostname,
+              urlsplit(d[k]).port or (443 if d[k].startswith('https:') else 80))
+             for d in (root,app) for k in ('HA_BASE_URL','HA_URL') if k in d}
+    check(len(aliases)==1,'HA route alias drift')
+    local_route(broker['MQTT_HOST'])
+    check(1<=int(broker.get('MQTT_PORT','1883'))<=65535,'broker port')
+    check(not any(ch.isspace() for ch in broker['MQTT_USERNAME']),'broker account shape')
+
+
+def same_engine_input(pid,expected):
+    # Local equality only. Never invoke env, print a field, or pass private data to a child.
+    path=Path('/proc')/str(pid)/'environ'
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        raw=stream.read(131073)
+    check(0<len(raw)<=131072 and raw.endswith(b'\0'),'engine input framing')
+    wanted={k.encode():v.encode() for k,v in expected.items()}
+    seen=set()
+    for entry in raw[:-1].split(b'\0'):
+        name,sep,value=entry.partition(b'=')
+        if name in wanted:
+            check(sep and name not in seen and hmac.compare_digest(wanted[name],value),
+                  'live engine binding mismatch')
+            seen.add(name)
+    check(seen==set(wanted),'incomplete engine linkage')
+
+
+def passive_broker(pid,broker):
+    # Read at most two bounded socket tables. No service request or output of a peer.
+    import ipaddress
+    address=broker['MQTT_HOST']
+    port=int(broker.get('MQTT_PORT','1883'))
+    for table in ('tcp','tcp6'):
+        path=Path('/proc')/str(pid)/'net'/table
+        if not path.is_file():
+            continue
+        with path.open() as stream:
+            for n,line in enumerate(stream):
+                if n>=256:
+                    break
+                cells=line.split()
+                if len(cells)<4 or cells[3]!='01':
+                    continue
+                peer,number=cells[2].rsplit(':',1)
+                if int(number,16)!=port:
+                    continue
+                data=bytes.fromhex(peer)
+                ip=ipaddress.ip_address(b''.join(data[i:i+4][::-1] for i in range(0,len(data),4)))
+                ip=getattr(ip,'ipv4_mapped',None) or ip
+                local_route(str(ip))
+                try:
+                    configured=ipaddress.ip_address(address)
+                except ValueError:
+                    # Docker/local aliases have no independent resolver on the offline verifier.
+                    return True
+                if ip==configured:
+                    return True
+    return False
+
+
+def live_contract(plan,rows):
+    import synology as m
+    route_contract(rows)
+    seen={}
+    for role,row in m.rehearsal():
+        check(role not in seen and row['health'] in ('healthy','none') and row['state']=='running'
+              and row['pid']>1 and row['id'] and row['image'],'unhealthy service')
+        check(row['mounts'][str(m.CODE)][0]==plan['previous'],'service checkout drift')
+        if role==b.ROLES[0]:
+            check(m.public_contract(row)==plan['roles'][role]['base'],'executor service drift')
+        if role==b.ROLES[2]:
+            broker=rows['engine.env']
+            check(set(broker)<=set(row['env_names']),'normalizer schema drift')
+            same_engine_input(row['pid'],broker)
+            check(passive_broker(row['pid'],broker),'no established broker link')
+        seen[role]=tuple(row[k] for k in ('id','image','pid','state','health','restarts','mounts','env_names'))
+    check(set(seen)==set(b.ROLES),'service inventory')
+    return seen
+
+
+def adoption_scope(inputs,prior,canonical):
+    check(canonical.get('workstation')=='SECOND','approved login pair required')
+    # A prior protected assertion is a veto, never an excuse to self-approve a new value.
+    if prior is not None:
+        known=prior['files']
+        check(all(k in inputs and hmac.compare_digest(inputs[k],v) for k,v in known.items() if k!=VENV),
+              'protected prior conflict')
+    return {k:ADOPTION for k in inputs}
+
+
+def admission(doc):
+    import synology as m
+    check(doc.get('certification')==APPROVED and doc.get('basis')==ADOPTION and
+          doc.get('historical_authenticity')=='not-fully-proven' and
+          doc.get('control')==SCOPE and doc.get('decision')=='EXPLICIT' and
+          doc.get('profile')=='RETAIN-TEN+LEGACY-13' and
+          type(doc.get('adopted_utc')) is int and doc['adopted_utc']>0 and
+          set(doc.get('services',{}))==set(b.ROLES) and
+          all(isinstance(v,str) and b.HEX.fullmatch(v) for v in doc['services'].values()),
+          'owner adoption receipt scope')
+
+
+def binding(rows):
+    return {role:hashlib.sha256(json.dumps(values,separators=(',',':'),sort_keys=True).encode()).hexdigest()
+            for role,values in rows.items()}
+
+
 def approve_set(plan,canonical,index):
-    """Private ceremony after permission; exception detail and owner entries stay inside the tty."""
+    """One explicit, concealed decision scoped to the unchanged live inputs."""
     import synology as m
     files=c.sources(plan)
-    if 'identity'+b.SSH_AUTH in files:
-        projected_login(files,canonical)
+    check('identity'+b.SSH_AUTH in files,'missing authorization root')
+    projected_login(files,canonical)
     old=Path(plan['previous'])
     prior=legacy_proof()
-    if prior:
-        # Owner confirmation is about pre-existing custody, never the current content.
-        origin=read_credential('independent provenance of the earlier receipt; type PRIOR or SKIP')
-        check(origin in ('PRIOR','SKIP'),'historical source selection')
-        if origin=='SKIP':
-            prior=None
-    trusted=prior['files'] if prior else {}
     names={str(f.relative_to(old)):f for f,_ in c.markers(plan)}
     retained=c.neighbor_inventory(plan)
     modes=source_modes(plan,index) if index else 'git'
-    if retained:
-        check(read_credential('CONTROL-approved task 10 scope, ten siblings left in place')=='RETAIN-TEN',
-              'explicit retention decision required')
-    if modes!='git':
-        check(read_credential('CONTROL-reviewed 13 old Python executable bits, fallback only')=='LEGACY-13',
-              'explicit fallback decision required')
+    check(retained and modes=='reviewed-python-exec','reviewed production profile changed')
     def capture():
         result={}
         for name,(path,kind) in files.items():
@@ -889,26 +1047,27 @@ def approve_set(plan,canonical,index):
     before=capture()
     # Do not let a value read for review validate different bytes at the same path.
     check_markers(plan,retained)
-    public_ssh(files,canonical,owner=True)
-    verify_config_by_source(files,prior)
-    def pick(key):
-        if before[key]==trusted.get(key):
-            return None
-        return known_identity(Path(key).name)
-    verify_keys(files,pick)
-    provenance={key:'trusted-prior' if wanted==trusted.get(key) else
-                ('new-owner-validation' if key in ENVIRONMENTS else
-                 'operations-contract' if key in names else
-                 'reviewed-infra' if key in ('identity/etc/ssh/sshd_config','identity'+b.SSH_AUTH) else
-                 'external-public-pin') for key,wanted in before.items()}
+    public_ssh(files,canonical)
+    verify_projection(projected_login(files,canonical),canonical)
+    check(canonical.get('workstation')=='SECOND','approved owner scope changed')
+    first=live_contract(plan,config_files(files))
+    provenance=adoption_scope(before,prior,canonical)
+    verify_keys(files,lambda name:None)
+    owner_decision()
+    check(before==capture(),'private input changed during owner verification')
+    check(binding(live_contract(plan,config_files(files)))==binding(first),'live service drift')
+    check(legacy_proof()==prior,'trusted reference drift')
+    check(python==runtime_receipt() and verified==protected_python(),'independent environment drift')
     tracked_guard(plan,legacy_pin(index,modes))
     check_markers(plan,retained)
     check(before==capture(),'private input changed during owner verification')
-    if 'identity'+b.SSH_AUTH in files:
-        provenance['identity'+b.SSH_AUTH]=scope(canonical)
+    provenance['identity'+b.SSH_AUTH]=scope(canonical)
     before[VENV]=python
     provenance[VENV]=runtime_origin
     return dict(version=PROTOCOL,baseline=m.BASE,infra=INFRA_PIN,lock=rt.recipe_id(),
+                certification=APPROVED,basis=ADOPTION,historical_authenticity='not-fully-proven',
+                control=SCOPE,decision='EXPLICIT',profile='RETAIN-TEN+LEGACY-13',
+                adopted_utc=int(__import__('time').time()),services=binding(first),
                 files=before,provenance=provenance,retained=retained,legacy_modes=modes)
 
 
@@ -920,19 +1079,25 @@ def certify(index,canonical):
     folder,_=locations()
     c.anchor(folder)
     c.no_redirect(folder,list(c.mount_roots()))
-    path=folder/'release07.json'
-    check(not os.path.lexists(path) and not os.path.lexists(m.TREE),'occupied handoff or receipt')
+    path=folder/CERTIFICATE
+    check(not os.path.lexists(folder/'release07.json') and not os.path.lexists(path) and
+          not os.path.lexists(m.TREE),'occupied handoff or receipt')
+    print('PREVIOUS_CERTIFICATE=ABSENT RELEASE12_SLOT=EMPTY RELEASE_HOLD',flush=True)
     c.audit_engine({})
     plan,row=read_plan()
     abi_probe(row)
+    check(canonical is GITHUB and canonical.get('workstation')=='SECOND','owner scope absent')
     receipt=approve_set(plan,canonical,index)
     again=m.inspect(row['id'])
     check(all(again[k]==row[k] for k in ('id','pid','mounts','state')),'owner review service drift')
+    check(not os.path.lexists(folder/'release07.json') and not os.path.lexists(m.TREE),
+          'changed owner scope')
+    admission(receipt)
     os.umask(0o077)
     m.save(path,receipt)
     check(private_receipt()==receipt,'private receipt readback')
     c.check_inputs(plan)
-    print('PRIVATE_INPUT_PROOF_COMPLETE','release=HOLD')
+    print('DSM10.2 OWNER_ADOPTION=PASS PROVENANCE='+ADOPTION+' NEXT=CONTROL_REVIEW RELEASE_HOLD')
 
 
 def legacy_coverage(plan,document):
@@ -980,18 +1145,16 @@ def check_receipt_and_drift(plan):
     tracked_guard(plan,legacy_pin(m.RELEASE_INPUTS,doc.get('legacy_modes','git')))
     groups={str(source.relative_to(prior)) for source,_ in c.markers(plan)}
     check(set(doc['files'])==set(files)|groups,'identity source inventory drift')
-    # Re-check public authorities and the human-readable contract as well as file integrity.
+    # Re-check the approved operation, independently sealed runtime and both logins.
     check(doc['provenance']['identity'+b.SSH_AUTH]==scope(GITHUB),
           'owner authorization scope missing')
     projected_login(files,GITHUB)
-    config_files(files)
-    check(all(doc['provenance'][k]=='trusted-prior' or
-          (k=='identity'+b.SSH_AUTH and doc['provenance'][k]==scope(GITHUB)) or
-          (k in ENVIRONMENTS and doc['provenance'][k]=='new-owner-validation') or
-          (k in groups and doc['provenance'][k]=='operations-contract') or
-          (k==VENV and doc['provenance'][k]=='independent-build') or
-          (k in ('identity/etc/ssh/sshd_config','identity'+b.SSH_AUTH) and
-           doc['provenance'][k]=='reviewed-infra') or
-          (k.startswith('identity/') and doc['provenance'][k]=='external-public-pin')
-          for k in doc['files']),'proof source drift')
+    rows=config_files(files)
+    route_contract(rows)
+    if not os.path.lexists(m.TREE):
+        check(binding(live_contract(plan,rows))==doc['services'],'adopted services changed')
+    check(all((k=='identity'+b.SSH_AUTH and doc['provenance'][k]==scope(GITHUB)) or
+              (k==VENV and doc['provenance'][k]=='independent-build') or
+              (k not in (VENV,'identity'+b.SSH_AUTH) and doc['provenance'][k]==ADOPTION)
+              for k in doc['files']),'input provenance drift')
     return effective(files)

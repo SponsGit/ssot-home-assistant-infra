@@ -1,5 +1,13 @@
 # DSM Git isolation • select the actual release
 
+**[RELEASE-12 · DSM10.2 · actuele certificering](RELEASE_12.md) · RELEASE_HOLD**
+
+Voor de oorsprong van de private invoer vervangt de expliciete actuele
+eigenaarstoets de oorspronkelijke veld-voor-veldprocedure. Het eerdere
+runtimebewijs en de bestaande koude herstelkaart blijven van kracht.
+Stop bij elk eerder certificaat of enige werkelijke bronafwijking.
+
+
 **[RELEASE-10 · DSM10.1 · actuele herstelkaart](RELEASE_10.md) · RELEASE_HOLD**
 
 De bron voor beide nieuwe Python-bomen is de onafhankelijk opgebouwde omgeving.

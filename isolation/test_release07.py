@@ -45,6 +45,23 @@ class PerSource(unittest.TestCase):
         self.pause,self.live=[path/e.SPECIAL[i] for i,(path,_) in enumerate(c.markers(self.plan))]
         self.live.touch()
 
+    def adoption_fixture(self):
+        # The production profile includes both logins, ten reviewed siblings and 13 old mode deltas.
+        from contextlib import ExitStack
+        ctx=ExitStack()
+        self.addCleanup(ctx.close)
+        self.files['identity'+b.SSH_AUTH]=(self.root/'fixture-auth','authorization')
+        (self.root/'fixture-auth').write_bytes(b'approval-fixture')
+        ctx.enter_context(patch.object(e,'projected_login',return_value=b'fixture'))
+        ctx.enter_context(patch.object(e,'verify_projection'))
+        ctx.enter_context(patch.object(e,'scope',return_value='approved-pair'))
+        ctx.enter_context(patch.object(e,'live_contract',return_value={role:[1] for role in b.ROLES}))
+        ctx.enter_context(patch.object(e,'source_modes',return_value='reviewed-python-exec'))
+        ctx.enter_context(patch.object(e,'legacy_pin',return_value={}))
+        ctx.enter_context(patch.object(c,'neighbor_inventory',return_value='b'*64))
+        ctx.enter_context(patch.object(c,'projected_pause',return_value='a'*64))
+        return {'workstation':'SECOND'}
+
     def test_owner_policy_is_separate_from_semantic_checks(self):
         e.config_files(self.files,synthetic())
         prior=synthetic()
@@ -140,12 +157,13 @@ class PerSource(unittest.TestCase):
             e.public_ssh(sources,dict(proof,login='b'*64))
 
     def test_no_current_copy_can_approve_itself(self):
+        canonical=self.adoption_fixture()
         with patch.object(c,'sources',return_value=self.files),patch.object(e,'legacy_proof',return_value=None), \
              patch.object(e,'public_ssh'),patch.object(e,'verify_config_by_source'),patch.object(e,'verify_keys'), \
              patch.object(e,'protected_python',side_effect=b.Hold('needs independent recipe')):
             self.files[e.VENV]=(self.root/'untrusted','venv')
             with self.assertRaisesRegex(b.Hold,'needs independent'):
-                e.approve_set(self.plan,{},{})
+                e.approve_set(self.plan,canonical,{'fixed':True})
 
     def test_no_runtime_replacement_reauthorizes_legacy(self):
         with patch.object(e,'private_receipt',return_value={'provenance':{e.VENV:'independent-build'}}):
@@ -206,6 +224,7 @@ class PerSource(unittest.TestCase):
             e.verify_config_by_source(self.files,proof)
 
     def test_source_can_change_during_review_but_never_get_a_receipt(self):
+        canonical=self.adoption_fixture()
         self.files[e.VENV]=(self.root/'runtime','venv')
         def change(*_):
             self.files['engine.env'][0].write_bytes(b'changed')
@@ -213,9 +232,9 @@ class PerSource(unittest.TestCase):
              patch.object(e,'protected_python',return_value=self.root/'verified'), \
              patch.object(e,'runtime_receipt',return_value='f'*64),patch.object(e,'tracked_guard'), \
              patch.object(e,'public_ssh'),patch.object(e,'verify_keys'), \
-             patch.object(e,'verify_config_by_source',side_effect=change):
+             patch.object(e,'owner_decision',side_effect=change):
             with self.assertRaisesRegex(b.Hold,'private input changed'):
-                e.approve_set(self.plan,{},{})
+                e.approve_set(self.plan,canonical,{'fixed':True})
 
     def test_approval_scope_is_explicit_and_never_implicit(self):
         with patch.object(e,'certify') as action,patch.object(e,'GITHUB',{},create=True), \
@@ -278,6 +297,7 @@ class PerSource(unittest.TestCase):
                 e.verify_config_by_source(self.files,prior)
 
     def test_verified_owner_set_bound_to_source_drift_and_no_stage(self):
+        canonical=self.adoption_fixture()
         env=self.root/'old-python'
         env.mkdir()
         (env/'a').write_bytes(b'simulated')
@@ -285,11 +305,11 @@ class PerSource(unittest.TestCase):
         trusted={k:c.snapshot(p,purpose=t) for k,(p,t) in self.files.items()}
         with patch.object(c,'sources',return_value=self.files),patch.object(e,'tracked_guard'), \
              patch.object(e,'public_ssh'),patch.object(e,'verify_keys'), \
-             patch.object(c,'validate_python'),patch.object(e,'read_credential',return_value='PRIOR'), \
+             patch.object(c,'validate_python'),patch.object(e,'owner_decision',return_value=None), \
              patch.object(e,'legacy_proof',return_value={'files':trusted}), \
              patch.object(e,'protected_python',return_value=self.root/'offline'), \
              patch.object(e,'runtime_receipt',return_value='e'*64),patch.object(m,'engine') as engine:
-            proof=e.approve_set(self.plan,{}, {})
+            proof=e.approve_set(self.plan,canonical,{'fixed':True})
             self.assertEqual(proof['provenance'][e.VENV],'independent-build')
             self.assertEqual(proof['files'][e.VENV],'e'*64)
             self.assertNotEqual(proof['files'][e.VENV],trusted[e.VENV])
@@ -297,7 +317,7 @@ class PerSource(unittest.TestCase):
             engine.assert_not_called()
             self.pause.touch()
             with self.assertRaises(b.Hold):
-                e.approve_set(self.plan,{},{})
+                e.approve_set(self.plan,canonical,{'fixed':True})
 
     def test_effective_runtime_does_not_replace_other_private_paths(self):
         proof={'files':{e.VENV:'c'*64},'provenance':{e.VENV:'independent-build'}}
