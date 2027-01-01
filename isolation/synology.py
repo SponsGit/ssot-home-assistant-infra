@@ -956,6 +956,27 @@ def dispatch(argv,index):
         action=ev.diagnose if argv==["diagnose"] else ev.evidence
         action(index,ev.GITHUB)
         return
+    if argv==['validate-receipt']:
+        # No approval prompt or lifecycle call. This is the interrupted DSM10.2 readback only.
+        check(os.geteuid()==0 and sys.version_info>=(3,8) and ENGINE,'DSM owner and engine required')
+        folder,_=ev.locations()
+        path=folder/ev.CERTIFICATE
+        check(not os.path.lexists(TREE) and not os.path.lexists(folder/'release07.json'),
+              'occupied handoff or legacy receipt')
+        check(ev.APPROVED=='DSM10.2' and ev.CERTIFICATE=='release12.json','receipt scope')
+        proof=ev.private_receipt()
+        before=seal(path)
+        check(ev.GITHUB.get('workstation')=='SECOND','owner scope absent')
+        c.audit_engine({})
+        plan,row=ev.read_plan()
+        ev.abi_probe(row)
+        check(c.check_inputs(plan)==proof['files'],'receipt scope changed')
+        again=inspect(row['id'])
+        check(all(again[k]==row[k] for k in ('id','pid','mounts','state')),'owner review service drift')
+        check(not os.path.lexists(TREE) and not os.path.lexists(folder/'release07.json') and
+              ev.private_receipt()==proof and seal(path)==before,'receipt or release scope changed')
+        print('DSM10.3 OWNER_RECEIPT=UNCHANGED INPUTS=PASS SERVICES=PASS NEXT=CONTROL_REVIEW RELEASE_HOLD')
+        return
     if argv==['certify','--approve','certify']:
         ev.certify(index,ev.GITHUB)
         return
@@ -1012,7 +1033,7 @@ def main(argv,index):
     def timeout(*_):
         raise Hold('time budget')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(120 if argv in (['evidence'],['diagnose']) else 1200 if argv[:1]==['certify'] else 60 if argv==['probe'] else 300)
+    signal.alarm(120 if argv in (['evidence'],['diagnose']) else 1200 if argv[:1] in (['certify'],['validate-receipt']) else 60 if argv==['probe'] else 300)
     try:
         dispatch(argv,index)
         return 0

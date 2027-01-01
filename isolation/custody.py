@@ -40,14 +40,19 @@ def anchor(path, owner=0, private=True):
     return proof
 
 
-def mount_roots():
+def mount_roots(detailed=False):
     with open('/proc/self/mountinfo', 'rb') as stream:
         for i, line in enumerate(stream):
             check(i < 4096 and len(line) < 16384, 'mount inventory budget')
             parts = line.split()
             check(len(parts) >= 10, 'mount inventory framing')
             decode = lambda raw: os.fsdecode(re.sub(rb'\\([0-7]{3})', lambda m: bytes([int(m[1],8)]), raw))
-            yield parts[2], Path(decode(parts[3])), Path(decode(parts[4]))
+            row=parts[2], Path(decode(parts[3])), Path(decode(parts[4]))
+            if detailed:
+                sep=parts.index(b'-',6)
+                check(parts[0].isdigit() and len(parts)==sep+4,'DSM mount metadata')
+                row+=(parts[0],frozenset(parts[5].split(b',')),*parts[sep+1:])
+            yield row
 
 
 def no_redirect(root, entries):
@@ -165,6 +170,90 @@ def private(root, target):
     return root/'private'/target.lstrip('/')
 
 
+# DSM10.3: scoped to input slots of the existing checkout. Never use this for a target.
+_VOLUME=Path('/volume1')
+_SHARES=Path('/volume1/@appdata/ContainerManager/all_shares')
+_ORIGIN=Path('/@syno')
+
+
+def _legacy_slot(name,kind):
+    import synology as m
+    if name=='identity/run/secrets/ha_root_ed25519' and kind=='input':
+        return 'HomeAssistant',True
+    if name=='identity'+b.SSH_AUTH and kind=='authorization':
+        return 'docker',False
+    if kind=='input' and (name in ('.env',m.APP+'/.env','engine.env','identity/etc/ssh/sshd_config') or
+            re.fullmatch(r'identity/etc/ssh/ssh_host_(?:ed25519|ecdsa|rsa)_key(?:[.]pub)?',name)):
+        return 'docker',False
+    return None
+
+
+def _mount_object(path,mount_id,directory):
+    # No read of private contents. Check the kernel's actual mount, not just its advertised root.
+    check(path.resolve(strict=True)==path,'noncanonical DSM source')
+    fd=os.open(path,os.O_PATH|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        check((stat.S_ISDIR(info.st_mode) if directory else
+               stat.S_ISREG(info.st_mode) and info.st_nlink==1),'DSM input type')
+        with open('/proc/self/fdinfo/'+str(fd),'rb') as stream:
+            ids=[line.split()[1] for line in stream if line.startswith(b'mnt_id:')]
+        check(ids==[mount_id] and os.path.samestat(info,path.lstat()),'DSM mount or object changed')
+        return tuple(fingerprint(info)),os.statvfs(path).f_flag
+    finally:
+        os.close(fd)
+
+
+def _legacy_input(name,kind,source,rows):
+    """Prove both views, and omit only the exact opposite peer from each strict check."""
+    import synology as m
+    entries=[row[:3] for row in rows]
+    slot=_legacy_slot(name,kind)
+    if not slot:
+        no_redirect(source,entries)
+        return
+    share,reverse=slot
+    alias=_SHARES/share
+    origin=_ORIGIN/share
+    matches=[r for r in rows if r[2]==alias]
+    if not matches:
+        check(alias not in source.parents,'missing DSM bind')
+        no_redirect(source,entries)
+        return
+    parents=[r for r in rows if r[2]==_VOLUME]
+    check(len(parents)==1 and len(matches)==1,'ambiguous DSM mount')
+    volume,bind=parents[0],matches[0]
+    check(volume[1] in (_ORIGIN,Path('/')),'unexpected DSM base')
+    physical=_VOLUME/origin.relative_to(volume[1])
+    start=alias if reverse else physical
+    if start not in source.parents:
+        check(not reverse and alias not in source.parents and source!=alias,'wrong DSM share direction')
+        no_redirect(source,entries)
+        return
+    check(m.TREE.parent==_VOLUME and '..' not in source.parts and
+          all(b.nonoverlap(source,blocked) for blocked in (m.TREE,m.TREE.with_name(m.TREE.name+'-approval'))),
+          'private source scope')
+    check(bind[0]==volume[0] and bind[1]==origin and bind[3]!=volume[3] and
+          bind[4:]==volume[4:],'DSM origin or access mismatch')
+    sub=source.relative_to(start)
+    # The authorization source contains exactly the existing developer login file.
+    leaf=sub/Path(m.HOME).name if kind=='authorization' else sub
+    for target,owner,peer in ((physical,volume,bind),(alias,bind,volume)):
+        point=target/leaf
+        covering=[r for r in rows if (r[2]==point or r[2] in point.parents) and
+                  (r[2]==_VOLUME or _VOLUME in r[2].parents)]
+        check(len(covering)==(1 if owner is volume else 2) and owner in covering,
+              'unexpected DSM covering mount')
+        no_redirect(target/sub,[r[:3] for r in rows if r is not peer])
+    proof=[]
+    for rel in (*reversed(tuple(leaf.parents)),leaf):
+        left=_mount_object(physical/rel,volume[3],rel!=leaf)
+        right=_mount_object(alias/rel,bind[3],rel!=leaf)
+        check(left==right,'different DSM physical object or access')
+        proof.append(left)
+    return proof
+
+
 def sources(plan):
     import synology as m
     old=Path(plan['previous'])
@@ -258,9 +347,15 @@ def check_inputs(plan, copy=False, metadata_only=False):
             continue
         check(snapshot(source,purpose='flag',skip=('logs',),budget=1024**2)==expected[name],
               'marker approval drift')
-    entries=list(mount_roots())
+    table=list(mount_roots(detailed=True))
+    declared=sources(plan)
+    witnessed={}
     for name,(source,kind) in files.items():
-        no_redirect(source,entries)
+        if name!=evidence.VENV:
+            check((source,kind)==declared[name],'legacy source identity drift')
+        witness=_legacy_input(name,kind,source,table)
+        if witness:
+            witnessed[name]=witness
         check(b.nonoverlap(source,m.TREE),'private source overlap')
         if kind=='authorization':
             b.authorization(source)
@@ -283,6 +378,11 @@ def check_inputs(plan, copy=False, metadata_only=False):
                 validate_python(dest)
         else:
             check(snapshot(source,purpose=kind)==expected[name],'unapproved private input')
+    if witnessed:
+        latest=list(mount_roots(detailed=True))
+        check(table==latest,'mount inventory changed during input check')
+        for name,proof in witnessed.items():
+            check(_legacy_input(name,files[name][1],files[name][0],latest)==proof,'DSM object changed during review')
     return expected
 
 
